@@ -304,31 +304,151 @@ function newBook() {
   if (prev) a.value = prev.forfattar;
 }
 
+function ranges(nums) {
+  const out = [];
+  let i = 0;
+  while (i < nums.length) {
+    let j = i;
+    while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
+    out.push(j > i ? `${nums[i]}–${nums[j]}` : String(nums[i]));
+    i = j + 1;
+  }
+  return out.join(', ');
+}
+
 async function importInto(id) {
   await flush();
+  let pv;
   try {
-    const r = await api.importFile(id);
-    if (!r) return;
-    if (r.warnings && r.warnings.length) {
-      modal({
-        title: `Henta inn ${r.added} kapittel`,
-        content: h(
-          'div',
-          { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
-          h('p', { style: { margin: 0 } }, 'Merk deg dette i fila:'),
-          r.warnings.map((w) => h('div', { class: 'checkrow merk' }, icon('warn', 26, '#8A5A00', 2.2), h('span', {}, w)))
-        ),
-        actions: [{ label: 'Greitt', primary: true }]
-      });
-    } else toast(r.added === 1 ? 'Henta inn 1 kapittel.' : `Henta inn ${r.added} kapittel.`);
-    if (id) {
-      await reloadBook();
-      state.chapter = state.book.chapters.length - r.added;
-      render();
-    } else await openBook(r.id, 'skriv');
+    pv = await api.importPreview(id);
   } catch (e) {
-    toast(e.message, true);
+    return toast(e.message, true);
   }
+  if (!pv) return;
+  const skip = new Set();
+  const chapters = pv.chapters;
+  let useFront = true;
+
+  // Kapittel som står to gonger
+  const count = {};
+  chapters.forEach((c) => (count[c.raw.toLowerCase()] = (count[c.raw.toLowerCase()] || 0) + 1));
+
+  const byVia = {};
+  chapters.forEach((c, i) => {
+    const v = c.via || 'overskrift';
+    (byVia[v] = byVia[v] || []).push(i + 1);
+  });
+  const viaText = (v) => (v === 'vanleg tekst' ? 'som ei vanleg linje i teksten («Kapittel …»)' : `som «${v}»`);
+
+  const okBtn = h('button', { class: 'btn primary big' });
+  const setCount = () => {
+    const n = chapters.length - skip.size;
+    okBtn.textContent = n === 1 ? 'Hent inn 1 kapittel' : `Hent inn ${n} kapittel`;
+    okBtn.disabled = n === 0;
+  };
+  setCount();
+
+  const list = h('div', { class: 'versions hidden', style: { maxHeight: '40vh' } });
+  chapters.forEach((c, i) => {
+    const dup = count[c.raw.toLowerCase()] > 1;
+    list.append(
+      h(
+        'label',
+        { class: 'check', style: { justifyContent: 'space-between', borderBottom: '1px solid #E4E9E6', padding: '4px 0' } },
+        h(
+          'span',
+          { style: { display: 'flex', alignItems: 'center', gap: '12px' } },
+          h('input', {
+            type: 'checkbox',
+            checked: true,
+            onChange: (e) => {
+              if (e.target.checked) skip.delete(i);
+              else skip.add(i);
+              setCount();
+            }
+          }),
+          h('span', { class: 'muted', style: { minWidth: '36px' } }, String(i + 1)),
+          h('span', {}, c.raw)
+        ),
+        h('span', { class: 'muted', style: { fontSize: '16px', whiteSpace: 'nowrap' } }, dup ? h('b', { style: { color: '#8A5A00' } }, 'Står to gonger. ') : null, `${c.words.toLocaleString('nb-NO')} ord`)
+      )
+    );
+  });
+
+  const f = pv.front;
+  const frontBox = f
+    ? h(
+        'section',
+        { class: 'panel', style: { display: 'flex', flexDirection: 'column', gap: '6px', padding: '16px 20px' } },
+        h('b', {}, 'Tittelsidene før kapittel 1'),
+        f.tittel ? h('span', {}, 'Tittel: ', h('b', {}, f.tittel)) : null,
+        f.undertittel ? h('span', {}, 'Undertittel: ', f.undertittel) : null,
+        f.forfattar ? h('span', {}, 'Forfattar: ', f.forfattar) : null,
+        f.isbn ? h('span', {}, 'ISBN: ', f.isbn) : null,
+        f.kolofon && f.kolofon.length ? h('span', {}, `Rettar og kontakt: ${f.kolofon.length} linjer`) : null,
+        f.boker ? h('span', {}, `Liste over andre bøker: ${f.boker} bøker`) : null,
+        f.forord ? h('span', {}, 'Forord: «', f.forord, '»') : null,
+        h(
+          'label',
+          { class: 'check' },
+          h('input', { type: 'checkbox', checked: true, onChange: (e) => (useFront = e.target.checked) }),
+          'Bruk dette i boka (du kan endre det seinare under «Om boka»)'
+        )
+      )
+    : null;
+
+  const showAll = h(
+    'button',
+    {
+      class: 'btn quiet',
+      onClick: () => {
+        list.classList.toggle('hidden');
+        showAll.textContent = list.classList.contains('hidden') ? 'Vis alle kapitla og vel kva som skal med' : 'Gøym lista';
+      }
+    },
+    'Vis alle kapitla og vel kva som skal med'
+  );
+
+  const dlg = modal({
+    title: 'Dette fann Bokverkstaden',
+    wide: true,
+    content: (close) => {
+      okBtn.onclick = async () => {
+        okBtn.disabled = true;
+        okBtn.textContent = 'Hentar inn …';
+        try {
+          const r = await api.importCommit(pv.token, { skip: [...skip], front: useFront });
+          close();
+          toast(r.added === 1 ? 'Henta inn 1 kapittel.' : `Henta inn ${r.added} kapittel.`);
+          if (id) {
+            await reloadBook();
+            state.chapter = Math.max(0, state.book.chapters.length - r.added);
+            render();
+          } else await openBook(r.id, 'skriv');
+        } catch (e) {
+          toast(e.message, true);
+          setCount();
+        }
+      };
+      return h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: '14px' } },
+        h('span', { class: 'muted', style: { fontSize: '18px' } }, pv.files.join(', ')),
+        frontBox,
+        h(
+          'section',
+          { class: 'panel', style: { display: 'flex', flexDirection: 'column', gap: '6px', padding: '16px 20px' } },
+          h('b', {}, chapters.length === 1 ? 'Fann 1 kapittel' : `Fann ${chapters.length} kapittel`),
+          Object.entries(byVia).map(([v, nums]) => h('span', {}, `Kapittel ${ranges(nums)} ${viaText(v)}`))
+        ),
+        pv.warnings.filter((w) => !/nummererer kapitla på nytt/.test(w)).map((w) => h('div', { class: 'checkrow merk', style: { flexWrap: 'nowrap' } }, icon('warn', 26, '#8A5A00', 2.2), h('span', { style: { flex: '1 1 auto' } }, w))),
+        pv.warnings.length ? h('span', { class: 'muted', style: { fontSize: '18px' } }, 'Kapitla blir nummererte på nytt, 1, 2, 3 og vidare. Du kan ta bort eit kapittel som står to gonger i lista under.') : null,
+        h('div', {}, showAll),
+        list,
+        h('div', { class: 'row' }, okBtn, h('button', { class: 'btn quiet big', onClick: close }, 'Avbryt'))
+      );
+    }
+  });
 }
 
 async function showVersions() {

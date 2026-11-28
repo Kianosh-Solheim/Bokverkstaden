@@ -70,6 +70,11 @@ function splitChapters(md, fallbackTitle) {
   // blir lyfta ut som eigne linjer.
   const HARD = /( {2,}|\\)$/;
   const lines2 = [];
+  const via2 = [];
+  const add = (l, v = null) => {
+    lines2.push(l);
+    via2.push(v);
+  };
   body.forEach((l, i) => {
     const core = l.replace(HARD, '');
     const prev = lines2.length ? lines2[lines2.length - 1] : '';
@@ -79,11 +84,15 @@ function splitChapters(md, fallbackTitle) {
     if (/^#{1,6}\s/.test(core) && isChapterLine(core)) {
       // Overskrift på kva nivå som helst (Overskrift 1, 2 …) med «Kapittel N»
       if (prev.trim()) lines2[lines2.length - 1] = prev.replace(HARD, '');
-      lines2.push('', '# ' + core.replace(/^#+\s*/, ''), '');
+      add('');
+      add('# ' + core.replace(/^#+\s*/, ''), 'Overskrift ' + /^#+/.exec(core)[0].length);
+      add('');
     } else if (!/^#/.test(core) && prevOk && nextOk && isChapterLine(core)) {
       if (prev.trim()) lines2[lines2.length - 1] = prev.replace(HARD, '');
-      lines2.push('', core, '');
-    } else lines2.push(l);
+      add('');
+      add(core, 'vanleg tekst');
+      add('');
+    } else add(l);
   });
 
   const chapters = [];
@@ -94,7 +103,8 @@ function splitChapters(md, fallbackTitle) {
     const plain = !m && standalone && !/^#/.test(l) && isChapterLine(l);
     if (m || plain) {
       const raw = m ? m[1] : l;
-      cur = { title: unescapeMd(raw).replace(/[*_]/g, '').replace(/[\u00a0\t]/g, ' ').replace(/\s+/g, ' ').trim(), lines: [], marked: isChapterLine(raw) };
+      const via = via2[i] || (m ? (h1 ? 'Overskrift 1' : 'Overskrift 2') : 'vanleg tekst');
+      cur = { via, title: unescapeMd(raw).replace(/[*_]/g, '').replace(/[\u00a0\t]/g, ' ').replace(/\s+/g, ' ').trim(), lines: [], marked: isChapterLine(raw) };
       chapters.push(cur);
     } else {
       if (!cur) {
@@ -110,7 +120,7 @@ function splitChapters(md, fallbackTitle) {
     const used = [...content.matchAll(/\[\^([^\]\s]+)\]/g)].map((m) => m[1]);
     const uniq = [...new Set(used)].filter((id) => defs[id] != null);
     if (uniq.length) content += '\n\n' + uniq.map((id) => `[^${id}]: ${defs[id]}`).join('\n');
-    return { title: c.title, md: content + '\n', marked: !!c.marked, front: !!c.front };
+    return { title: c.title, md: content + '\n', marked: !!c.marked, front: !!c.front, via: c.via || null };
   });
 }
 
@@ -148,6 +158,8 @@ function analyzeFrontMatter(md) {
         .split('\n')
         .map(unescapeMd)
         .join(' ')
+        .replace(/\[([^\]]+)\]\((?:mailto:)?[^)]*\)/g, '$1')
+        .replace(/<((?:https?:\/\/|mailto:)[^>]+)>/g, (m0, u) => u.replace(/^mailto:/, ''))
         .replace(/\*\*|__/g, '')
         .replace(/(^|[\s(])[*_]([^*_]+)[*_](?=[\s.,:;!?)]|$)/g, '$1$2')
         .replace(/\s+/g, ' ')
@@ -320,9 +332,9 @@ function finishInner(base, chunks) {
       .map((c) => (c.front ? '' : c.title + '\n\n') + c.md)
       .join('\n\n');
     const front = analyzeFrontMatter(frontMd);
-    return { title: front.tittel || base, front, chapters: chunks.slice(firstMarked).map(({ title, md }) => ({ title: cleanTitle(title).title || title, md })) };
+    return { title: front.tittel || base, front, chapters: chunks.slice(firstMarked).map(({ title, md, via }) => ({ title: cleanTitle(title).title || title, raw: title, md, via })) };
   }
-  return { title: base, front: null, chapters: chunks.map(({ title, md, marked }) => ({ title: marked ? cleanTitle(title).title || title : title, md })) };
+  return { title: base, front: null, chapters: chunks.map(({ title, md, marked, via }) => ({ title: marked ? cleanTitle(title).title || title : title, raw: title, md, via })) };
 }
 
 module.exports = { importFile, htmlToMarkdown, splitChapters, analyzeFrontMatter, isChapterLine };

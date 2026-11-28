@@ -218,8 +218,10 @@ function registerIpc() {
     return lib.addImage(id, r.filePaths[0]);
   });
 
-  // Hent inn: utan id = ny bok, med id = nye kapittel i boka.
-  handle('import:file', async (id) => {
+  // Hent inn i to steg: først ei oversikt over kva som vart funne, så sjølve innhentinga.
+  // Utan id = ny bok, med id = nye kapittel i boka.
+  const pendingImports = new Map();
+  handle('import:preview', async (id) => {
     const r = await dialog.showOpenDialog(win, {
       title: 'Hent inn ei Word- eller Markdown-fil',
       buttonLabel: 'Hent inn',
@@ -227,48 +229,77 @@ function registerIpc() {
       filters: [{ name: 'Word og Markdown', extensions: ['docx', 'md', 'markdown', 'txt'] }]
     });
     if (r.canceled || !r.filePaths.length) return null;
-    let bookId = id;
-    let added = 0;
-    const warnings = [];
+    const parts = [];
     for (const file of r.filePaths) {
-      let pending = [];
+      const images = [];
       const res = await importFile(file, (name, buf) => {
-        pending.push({ name, buf });
+        images.push({ name, buf });
         return 'bilete/' + name;
       });
-      const front = res.front;
-      warnings.push(...(res.warnings || []));
+      parts.push({ file, res, images });
+    }
+    const token = String(Date.now()) + Math.random().toString(16).slice(2);
+    pendingImports.set(token, { id, parts });
+    const front = (parts.find((p) => p.res.front) || {}).res;
+    const f = front ? front.front : null;
+    const words = (md) => (md.match(/[\p{L}\p{N}]+/gu) || []).length;
+    return {
+      token,
+      intoBook: !!id,
+      title: parts[0].res.title,
+      files: parts.map((p) => path.basename(p.file)),
+      front: f
+        ? {
+            tittel: f.tittel,
+            undertittel: f.undertittel,
+            forfattar: f.forfattar,
+            isbn: f.isbn,
+            kolofon: f.kolofon,
+            boker: (f.bibliografi || []).length,
+            forord: f.forord ? f.forord.title : null
+          }
+        : null,
+      chapters: parts.flatMap((p, pi) => p.res.chapters.map((c) => ({ title: c.title, raw: c.raw || c.title, via: c.via || null, words: words(c.md), part: pi }))),
+      warnings: parts.flatMap((p) => p.res.warnings || [])
+    };
+  });
+
+  handle('import:commit', async (token, opts = {}) => {
+    const job = pendingImports.get(token);
+    if (!job) throw new Error('Innhentinga er gått ut. Prøv på nytt.');
+    pendingImports.delete(token);
+    const skip = new Set(opts.skip || []);
+    const useFront = opts.front !== false;
+    let bookId = job.id;
+    let added = 0;
+    let k = 0; // løpenummer for kapittel på tvers av filer
+    for (const { res, images } of job.parts) {
+      const front = useFront ? res.front : null;
       if (!bookId) {
         bookId = lib.create({ tittel: res.title, forfattar: (front && front.forfattar) || lib.getAuthor().namn || '' });
         touched.add(bookId);
-        if (front) {
-          lib.saveMeta(bookId, {
-            undertittel: front.undertittel || '',
-            isbn: front.isbn || '',
-            kolofon: (front.kolofon || []).join('\n')
-          });
-        }
+        if (front) lib.saveMeta(bookId, { undertittel: front.undertittel || '', isbn: front.isbn || '', kolofon: (front.kolofon || []).join('\n') });
       } else await lib.snapshot(bookId, 'før innhenting', true);
       if (front && front.bibliografi && front.bibliografi.length) {
         const a = lib.mergeAuthorBooks(front.bibliografi);
         if (!a.namn && front.forfattar) lib.saveAuthor({ ...a, namn: front.forfattar });
       }
-      // Lagre bilete og rett opp namna i teksten.
-      for (const p of pending) {
+      for (const p of images) {
         const rel = lib.addImageBuffer(bookId, p.name, p.buf);
         if (rel !== 'bilete/' + p.name) for (const c of res.chapters) c.md = c.md.split('bilete/' + p.name).join(rel);
       }
-      let last = null;
       if (front && front.forord) {
         lib.addChapter(bookId, { title: front.forord.title, md: front.forord.md, kind: 'forord' });
         added++;
       }
       for (const c of res.chapters) {
-        last = lib.addChapter(bookId, { title: c.title || 'Kapittel', md: c.md });
-        added++;
+        if (!skip.has(k++)) {
+          lib.addChapter(bookId, { title: c.title || 'Kapittel', md: c.md });
+          added++;
+        }
       }
     }
-    return { id: bookId, added, warnings };
+    return { id: bookId, added };
   });
 
   handle('build:preview', (id, from, to) =>

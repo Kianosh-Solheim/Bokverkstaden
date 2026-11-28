@@ -1,6 +1,6 @@
 {
   "name": "bokverkstaden",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "description": "Skriv og set bøker for trykk (Amazon KDP), e-bok (EPUB) og PDF.",
   "main": "electron/main.js",
   "scripts": {

@@ -86,9 +86,11 @@ class Builder {
     else items.push({ ok: true, text: `Margane passar for ei bok på ${r.pages} sider.` });
 
     const seen = new Map();
+    const plan = r.built.plan || [];
+    const nameOf = (i) => (plan[i] && plan[i].number != null ? `Kapittel ${plan[i].number}` : `«${book.chapters[i].title}»`);
     book.chapters.forEach((c, i) => {
       const k = String(c.title || '').trim().toLowerCase() + '|' + c.md.replace(/^---[\s\S]*?---/, '').replace(/^#.*$/m, '').replace(/\s+/g, ' ').trim().slice(0, 120);
-      if (seen.has(k)) items.push({ ok: false, level: 'merk', text: `Kapittel ${seen.get(k) + 1} og ${i + 1} ser like ut («${c.title}»). Sjå om eitt av dei skal takast bort.` });
+      if (seen.has(k)) items.push({ ok: false, level: 'merk', text: `${nameOf(seen.get(k))} og ${nameOf(i).toLowerCase()} ser like ut («${c.title}»). Sjå om eitt av dei skal takast bort.` });
       else seen.set(k, i);
     });
 
