@@ -229,6 +229,7 @@ function registerIpc() {
     if (r.canceled || !r.filePaths.length) return null;
     let bookId = id;
     let added = 0;
+    const warnings = [];
     for (const file of r.filePaths) {
       let pending = [];
       const res = await importFile(file, (name, buf) => {
@@ -236,6 +237,7 @@ function registerIpc() {
         return 'bilete/' + name;
       });
       const front = res.front;
+      warnings.push(...(res.warnings || []));
       if (!bookId) {
         bookId = lib.create({ tittel: res.title, forfattar: (front && front.forfattar) || lib.getAuthor().namn || '' });
         touched.add(bookId);
@@ -266,7 +268,7 @@ function registerIpc() {
         added++;
       }
     }
-    return { id: bookId, added };
+    return { id: bookId, added, warnings };
   });
 
   handle('build:preview', (id, from, to) =>

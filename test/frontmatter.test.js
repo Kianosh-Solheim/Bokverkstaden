@@ -67,3 +67,16 @@ test('Word-liknande bok med tittelsider blir rydda', async () => {
   const src2 = buildInterior(lib.load(id)).source;
   assert.ok(src2.lastIndexOf('Av same forfattar') > src2.indexOf('kap-1>'));
 });
+
+test('kapitteloverskrift med linjeskift (Shift+Enter) og feil i nummera', async () => {
+  const f = path.join(os.tmpdir(), 'bv-br.md');
+  fs.writeFileSync(
+    f,
+    '# Kapittel 1 – Ein\n\nTekst.  \nSlutt.  \nKapittel 2 – To  \nByrjing to, som er lang nok til å kjennast att.\n\nKapittel 2 – To  \nByrjing to, som er lang nok til å kjennast att.  \nKapittel 4 – Fire\n\nTekst fire.\n'
+  );
+  const r = await importFile(f);
+  assert.deepEqual(r.chapters.map((c) => c.title), ['Ein', 'To', 'To', 'Fire']);
+  assert.ok(r.warnings.some((w) => /Kapittel 2 står 2 gonger/.test(w)));
+  assert.ok(r.warnings.some((w) => /Kapittel 3 manglar/.test(w)));
+  assert.ok(r.warnings.some((w) => /ser like ut/.test(w)));
+});

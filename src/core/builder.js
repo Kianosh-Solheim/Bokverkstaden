@@ -85,6 +85,13 @@ class Builder {
       items.push({ ok: false, level: 'merk', text: `Boka har ${r.pages} sider. Amazon krev minst ${kdp.MIN_PAGES} sider til trykk. E-bok og PDF går fint.` });
     else items.push({ ok: true, text: `Margane passar for ei bok på ${r.pages} sider.` });
 
+    const seen = new Map();
+    book.chapters.forEach((c, i) => {
+      const k = String(c.title || '').trim().toLowerCase() + '|' + c.md.replace(/^---[\s\S]*?---/, '').replace(/^#.*$/m, '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      if (seen.has(k)) items.push({ ok: false, level: 'merk', text: `Kapittel ${seen.get(k) + 1} og ${i + 1} ser like ut («${c.title}»). Sjå om eitt av dei skal takast bort.` });
+      else seen.set(k, i);
+    });
+
     const cs = kdp.coverSize((book.meta.utforming || {}).storleik, r.pages, (book.meta.utforming || {}).papir);
     items.push({ ok: true, text: `Omslaget passar til boka, med ${kdp.inToCm(cs.spine)} cm rygg.` });
     if (!String(book.meta.forfattar || '').trim()) items.push({ ok: false, level: 'merk', text: 'Namnet ditt står ikkje på boka. Skriv det inn under Omslag.' });

@@ -309,7 +309,18 @@ async function importInto(id) {
   try {
     const r = await api.importFile(id);
     if (!r) return;
-    toast(r.added === 1 ? 'Henta inn 1 kapittel.' : `Henta inn ${r.added} kapittel.`);
+    if (r.warnings && r.warnings.length) {
+      modal({
+        title: `Henta inn ${r.added} kapittel`,
+        content: h(
+          'div',
+          { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+          h('p', { style: { margin: 0 } }, 'Merk deg dette i fila:'),
+          r.warnings.map((w) => h('div', { class: 'checkrow merk' }, icon('warn', 26, '#8A5A00', 2.2), h('span', {}, w)))
+        ),
+        actions: [{ label: 'Greitt', primary: true }]
+      });
+    } else toast(r.added === 1 ? 'Henta inn 1 kapittel.' : `Henta inn ${r.added} kapittel.`);
     if (id) {
       await reloadBook();
       state.chapter = state.book.chapters.length - r.added;

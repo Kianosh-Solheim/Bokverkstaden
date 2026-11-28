@@ -62,11 +62,27 @@ function splitChapters(md, fallbackTitle) {
     if (m) defs[m[1]] = m[2];
     else body.push(l);
   }
+  // Kapittellinjer som står inne i eit avsnitt med linjeskift (Shift+Enter i Word)
+  // blir lyfta ut som eigne linjer.
+  const HARD = /( {2,}|\\)$/;
+  const lines2 = [];
+  body.forEach((l, i) => {
+    const core = l.replace(HARD, '');
+    const prev = lines2.length ? lines2[lines2.length - 1] : '';
+    const prevOk = !prev.trim() || HARD.test(prev);
+    const next = i + 1 < body.length ? body[i + 1] : '';
+    const nextOk = !next.trim() || HARD.test(l);
+    if (!/^#/.test(core) && prevOk && nextOk && isChapterLine(core)) {
+      if (prev.trim()) lines2[lines2.length - 1] = prev.replace(HARD, '');
+      lines2.push('', core, '');
+    } else lines2.push(l);
+  });
+
   const chapters = [];
   let cur = null;
-  body.forEach((l, i) => {
+  lines2.forEach((l, i) => {
     const m = re ? re.exec(l) : null;
-    const standalone = (i === 0 || !body[i - 1].trim()) && (i === body.length - 1 || !body[i + 1].trim());
+    const standalone = (i === 0 || !lines2[i - 1].trim()) && (i === lines2.length - 1 || !lines2[i + 1].trim());
     const plain = !m && standalone && !/^#/.test(l) && isChapterLine(l);
     if (m || plain) {
       const raw = m ? m[1] : l;
@@ -244,13 +260,50 @@ async function importFile(file, saveImage) {
       return `<span data-footnote="${t}">*</span>`;
     });
     const md = htmlToMarkdown(html);
-    return { ...finish(base, splitChapters(md, base)), warnings: result.messages.map((m) => m.message) };
+    return finish(base, splitChapters(md, base));
   }
   throw new Error('Bokverkstaden kan hente inn Word-filer (.docx) og Markdown-filer (.md).');
 }
 
+// Sjekk nummera slik dei står i fila: dobbeltnummer, hol og like kapittel.
+function numberingWarnings(chunks) {
+  const out = [];
+  const seen = new Map();
+  const nums = [];
+  for (const c of chunks) {
+    const m = /^(?:kapittel|kapitel|kap\.|chapter)\s+(\d+)/i.exec(c.title || '');
+    if (!m) continue;
+    const nr = Number(m[1]);
+    nums.push(nr);
+    seen.set(nr, (seen.get(nr) || 0) + 1);
+  }
+  for (const [nr, k] of seen) if (k > 1) out.push(`Kapittel ${nr} står ${k} gonger i fila.`);
+  if (nums.length) {
+    const max = Math.max(...nums);
+    const miss = [];
+    for (let i = Math.min(...nums); i <= max; i++) if (!seen.has(i)) miss.push(i);
+    if (miss.length) out.push(`Kapittel ${miss.join(', ')} manglar i fila.`);
+  }
+  // Like kapittel: same tittel og same byrjing.
+  const key = (c) => (c.title || '').replace(/^(?:kapittel|kapitel|kap\.|chapter)\s+\d+\s*[–—:.\-]?\s*/i, '').trim().toLowerCase() + '|' + c.md.replace(/\s+/g, ' ').trim().slice(0, 120);
+  const byKey = new Map();
+  chunks.forEach((c, i) => {
+    const k = key(c);
+    if (byKey.has(k)) out.push(`To kapittel ser like ut: «${chunks[byKey.get(k)].title}» og «${c.title}». Sjå om eitt av dei skal takast bort.`);
+    else byKey.set(k, i);
+  });
+  if (out.length) out.push('Bokverkstaden nummererer kapitla på nytt, 1, 2, 3 og vidare, i den rekkjefølgja dei står.');
+  return out;
+}
+
 // Skil ut tittelsidene før første kapittel når resten av boka har kapitteloverskrifter.
 function finish(base, chunks) {
+  const r = finishInner(base, chunks);
+  r.warnings = numberingWarnings(chunks.filter((c) => c.marked));
+  return r;
+}
+
+function finishInner(base, chunks) {
   const markedCount = chunks.filter((c) => c.marked).length;
   const firstMarked = chunks.findIndex((c) => c.marked);
   if (markedCount >= 2 && firstMarked > 0) {
