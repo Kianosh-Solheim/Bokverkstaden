@@ -1,0 +1,7 @@
+node_modules/
+dist/
+vendor/
+renderer/dist/
+test/out-path.txt
+.DS_Store
+*.log

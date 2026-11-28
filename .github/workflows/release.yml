@@ -1,0 +1,73 @@
+# Byggjer Mac-appen og legg ho ut som ny versjon når ein tag som v1.2.3 blir pusha.
+# Appen hos brukaren ser då «Ein ny versjon er klar» og kan oppdatere seg sjølv.
+name: Lag ny versjon
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Installer
+        run: npm ci
+
+      - name: Sjekk at versjonen i package.json passar med taggen
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          PKG="v$(node -p "require('./package.json').version")"
+          if [ "$PKG" != "${GITHUB_REF_NAME}" ]; then
+            echo "package.json seier $PKG, men taggen er ${GITHUB_REF_NAME}"; exit 1
+          fi
+
+      - name: Hent Typst for Mac (Apple-brikke)
+        run: bash scripts/fetch-typst.sh aarch64-apple-darwin
+
+      - name: Test motoren
+        run: npm test
+
+      - name: Bygg appen
+        run: npm run dist:mac
+
+      - name: Signer lokalt (ad hoc, utan Apple-konto)
+        run: |
+          APP="dist/mac-arm64/Bokverkstaden.app"
+          codesign --force --sign - "$APP/Contents/Resources/typst/typst"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict "$APP"
+
+      - name: Pakk zip og dmg
+        run: |
+          APP="dist/mac-arm64/Bokverkstaden.app"
+          mkdir -p ut
+          ditto -c -k --sequesterRsrc --keepParent "$APP" ut/Bokverkstaden-arm64-mac.zip
+          mkdir -p dmg && cp -R "$APP" dmg/ && ln -s /Applications dmg/Programmer
+          hdiutil create -volname Bokverkstaden -srcfolder dmg -ov -format UDZO ut/Bokverkstaden.dmg
+
+      - name: Legg ut versjonen på GitHub
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" ut/Bokverkstaden-arm64-mac.zip ut/Bokverkstaden.dmg \
+            --title "Bokverkstaden ${GITHUB_REF_NAME#v}" \
+            --notes-file RELEASE_NOTES.md
+
+      - name: Ta vare på filene (manuell køyring)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bokverkstaden
+          path: ut/

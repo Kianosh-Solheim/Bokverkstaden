@@ -1,0 +1,85 @@
+{
+  "name": "bokverkstaden",
+  "version": "1.0.0",
+  "description": "Skriv og set bøker for trykk (Amazon KDP), e-bok (EPUB) og PDF.",
+  "main": "electron/main.js",
+  "scripts": {
+    "build:renderer": "esbuild renderer/src/app.js --bundle --format=iife --platform=browser --target=chrome130 --outfile=renderer/dist/app.js --minify --legal-comments=none",
+    "fetch-typst": "bash scripts/fetch-typst.sh",
+    "start": "npm run build:renderer && electron .",
+    "test": "node --test test/engine.test.js",
+    "dist:mac": "npm run build:renderer && electron-builder --mac dir --arm64 --publish never"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Kianosh-Solheim/bokverkstaden.git"
+  },
+  "keywords": [],
+  "author": "Kianosh F. Solheim",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/Kianosh-Solheim/bokverkstaden/issues"
+  },
+  "homepage": "https://github.com/Kianosh-Solheim/bokverkstaden#readme",
+  "dependencies": {
+    "jszip": "^3.10.2",
+    "mammoth": "^1.13.0",
+    "marked": "^15.0.12",
+    "turndown": "^7.2.5"
+  },
+  "devDependencies": {
+    "@tiptap/core": "^3.35.1",
+    "@tiptap/extension-image": "^3.35.1",
+    "@tiptap/pm": "^3.35.1",
+    "@tiptap/starter-kit": "^3.35.1",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2"
+  },
+  "productName": "Bokverkstaden",
+  "build": {
+    "appId": "no.solheim.bokverkstaden",
+    "productName": "Bokverkstaden",
+    "copyright": "© 2026 Kianosh F. Solheim",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "electron/**",
+      "src/**",
+      "renderer/index.html",
+      "renderer/styles.css",
+      "renderer/dist/**",
+      "assets/fonts/**",
+      "package.json",
+      "!**/*.map"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/typst",
+        "to": "typst"
+      },
+      {
+        "from": "assets/fonts",
+        "to": "fonts",
+        "filter": [
+          "*.ttf",
+          "*.txt"
+        ]
+      }
+    ],
+    "asar": true,
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "assets/icon.png",
+      "identity": null,
+      "target": [
+        "dir"
+      ],
+      "extendInfo": {
+        "CFBundleDevelopmentRegion": "nn",
+        "LSApplicationCategoryType": "public.app-category.productivity"
+      }
+    }
+  }
+}
