@@ -2,6 +2,7 @@
 import { h, clear, icon, toast, modal, ask, confirmBox, debounce, fmtDate } from './dom.js';
 import { createEditor, wordAtCursor } from './editor.js';
 import { mdToHtml, htmlToMd, splitTitle, wordCount } from './mdconv.js';
+import { parseFrontmatter } from '../../src/core/markdown.js';
 
 const api = window.bok;
 const app = document.getElementById('app');
@@ -125,13 +126,14 @@ function render() {
   window.scrollTo(0, 0);
   if (state.view === 'bibliotek') return renderLibrary();
   app.append(topbar());
-  const views = { skriv: renderWrite, utforming: renderLayout, omslag: renderCover, lagbok: renderMake };
+  const views = { skriv: renderWrite, omboka: renderAbout, utforming: renderLayout, omslag: renderCover, lagbok: renderMake };
   (views[state.view] || renderWrite)();
 }
 
 function topbar() {
   const steps = [
     ['skriv', 'Skriv'],
+    ['omboka', 'Om boka'],
     ['utforming', 'Utforming'],
     ['omslag', 'Omslag'],
     ['lagbok', 'Lag bok']
@@ -427,7 +429,9 @@ function renderWrite() {
   }
   state.chapter = Math.min(state.chapter, book.chapters.length - 1);
   const ch = book.chapters[state.chapter];
-  const { title, body } = splitTitle(ch.md);
+  const fm = parseFrontmatter(ch.md);
+  const fmBlock = fm.raw ? `---\n${fm.raw}\n---\n\n` : '';
+  const { title, body } = splitTitle(fm.body);
 
   // Kapittelliste
   const side = h(
@@ -450,7 +454,7 @@ function renderWrite() {
               go('skriv');
             }
           },
-          h('span', { class: 'n' }, String(i + 1)),
+          c.kind && c.kind !== 'kapittel' ? h('span', { class: 'n slag' }, c.kind === 'forord' ? 'Forord' : 'Etterord') : h('span', { class: 'n' }, String(chapterNumber(i))),
           h('span', {}, c.title || 'Utan tittel')
         ),
         i === state.chapter
@@ -499,7 +503,33 @@ function renderWrite() {
 
   const titleInput = h('input', { type: 'text', class: 'chap-title', value: title, placeholder: 'Tittel på kapitlet', 'aria-label': 'Tittel på kapitlet', spellcheck: 'true' });
   const edEl = h('div');
-  const sheet = h('article', { class: 'sheet' }, h('div', { class: 'chap-label' }, `Kapittel ${state.chapter + 1}`), titleInput, edEl);
+  const kindSel = h(
+    'select',
+    {
+      'aria-label': 'Kva er dette?',
+      onChange: async (e) => {
+        await flush();
+        try {
+          const md = await api.setKind(book.id, ch.file, e.target.value);
+          await reloadBook();
+          go('skriv');
+        } catch (err) {
+          toast(err.message, true);
+        }
+      }
+    },
+    h('option', { value: 'kapittel', selected: (ch.kind || 'kapittel') === 'kapittel' }, 'Eit vanleg kapittel'),
+    h('option', { value: 'forord', selected: ch.kind === 'forord' }, 'Forord (utan nummer, før kapittel 1)'),
+    h('option', { value: 'etterord', selected: ch.kind === 'etterord' }, 'Etterord (utan nummer, til slutt)')
+  );
+  const sheet = h(
+    'article',
+    { class: 'sheet' },
+    h('label', { class: 'kindsel' }, 'Dette er', kindSel),
+    h('div', { class: 'chap-label' }, ch.kind && ch.kind !== 'kapittel' ? (ch.kind === 'forord' ? 'Forord' : 'Etterord') : `Kapittel ${chapterNumber(state.chapter)}`),
+    titleInput,
+    edEl
+  );
   const spellbar = h('div', { class: 'spellbar hidden', role: 'status' });
   const counter = h('div', { class: 'wordcount' });
 
@@ -507,7 +537,7 @@ function renderWrite() {
 
   const chapterFile = ch.file;
   const doSave = async () => {
-    const md = `# ${titleInput.value.trim() || 'Utan tittel'}\n\n${htmlToMd(editor.getHTML(), imgPrefix())}`;
+    const md = `${fmBlock}# ${titleInput.value.trim() || 'Utan tittel'}\n\n${htmlToMd(editor.getHTML(), imgPrefix())}`;
     setSaving(true);
     try {
       await api.saveChapter(book.id, chapterFile, md);
@@ -618,6 +648,13 @@ function renderWrite() {
   if (!body.trim()) editor.commands.focus('end');
 }
 
+// Nummeret kapitlet får i boka (forord og etterord tel ikkje med).
+function chapterNumber(i) {
+  let n = 0;
+  for (let k = 0; k <= i; k++) if ((state.book.chapters[k].kind || 'kapittel') === 'kapittel') n++;
+  return n;
+}
+
 async function addChapter() {
   await flush();
   const title = await ask({ title: 'Nytt kapittel', label: 'Kva skal kapitlet heite?', value: `Kapittel ${state.book.chapters.length + 1}`, okLabel: 'Lag kapitlet' });
@@ -711,6 +748,206 @@ function editImage(alt, done) {
   inp.value = alt;
 }
 
+// ---------- om boka ----------
+
+function renderAbout() {
+  const meta = state.book.meta;
+  const u = meta.utforming;
+  const field = (label, value, onSave, opts = {}) => {
+    const el = opts.multiline ? h('textarea', { rows: opts.rows || 6, placeholder: opts.placeholder || '' }) : h('input', { type: 'text', placeholder: opts.placeholder || '' });
+    el.value = value || '';
+    const save = debounce(() => onSave(el.value), 600);
+    el.addEventListener('input', () => {
+      pendingSave = () => save.flush();
+      save();
+    });
+    return h('label', { class: 'field' }, h('span', {}, label, opts.help ? h('span', { class: 'help', style: { display: 'block' } }, opts.help) : null), el);
+  };
+  const year = meta.aar || new Date().getFullYear();
+  const defaultKolofon = `© ${year} ${meta.forfattar || '[namnet ditt]'}\nAlle rettar tekne vare.`;
+
+  const listInfo = h('span', { class: 'muted' }, 'Hentar lista …');
+  const fillInfo = async () => {
+    const a = await api.getAuthor();
+    const n = (a.boker || []).filter((b) => b.tittel.toLowerCase() !== String(state.book.meta.tittel).toLowerCase()).length;
+    clear(listInfo).append(n ? `${n} ${n === 1 ? 'bok' : 'bøker'} på lista.` : 'Lista er tom. Legg inn bøkene du har gitt ut, så kan dei stå i boka.');
+  };
+  fillInfo();
+
+  app.append(
+    h(
+      'main',
+      { class: 'form' },
+      h('h1', {}, 'Om boka'),
+      h(
+        'section',
+        { class: 'panel', style: { display: 'flex', flexDirection: 'column', gap: '18px' } },
+        field('Tittel', meta.tittel, (v) =>
+          saveMeta({ tittel: v.trim() || 'Utan tittel' }).then(() => {
+            const t = document.querySelector('.topbar .title');
+            if (t) t.textContent = state.book.meta.tittel;
+          })
+        ),
+        field('Undertittel (kan stå tom)', meta.undertittel, (v) => saveMeta({ undertittel: v.trim() })),
+        h(
+          'div',
+          { class: 'two' },
+          field('Namnet ditt slik det skal stå på boka', meta.forfattar, (v) => saveMeta({ forfattar: v.trim() })),
+          field('Forlag (kan stå tomt)', meta.forlag, (v) => saveMeta({ forlag: v.trim() }))
+        ),
+        h(
+          'div',
+          { class: 'two' },
+          field('ISBN (kan stå tomt)', meta.isbn, (v) => saveMeta({ isbn: v.trim() }), { placeholder: 'Får du frå Amazon eller Nasjonalbiblioteket' }),
+          field('År boka kjem ut', meta.aar || String(year), (v) => saveMeta({ aar: v.trim() }))
+        )
+      ),
+      h(
+        'section',
+        { class: 'panel', style: { display: 'flex', flexDirection: 'column', gap: '14px' } },
+        field('Sida bak tittelsida', meta.kolofon, (v) => saveMeta({ kolofon: v }), {
+          multiline: true,
+          rows: 7,
+          placeholder: defaultKolofon,
+          help: 'Her står ofte rettar, kontaktinformasjon og kven som har laga omslagsbiletet. Står feltet tomt, blir den grå teksten brukt. ISBN blir lagt til av seg sjølv.'
+        })
+      ),
+      h(
+        'section',
+        { class: 'panel', style: { display: 'flex', flexDirection: 'column', gap: '14px' } },
+        h('h2', { style: { fontSize: '22px' } }, 'Andre bøker du har gitt ut'),
+        h('p', { style: { margin: 0 } }, 'Lista er felles for alle bøkene dine. Denne boka blir ikkje teken med på si eiga liste.'),
+        listInfo,
+        h(
+          'label',
+          { class: 'field' },
+          h('span', {}, 'Kvar skal lista stå?'),
+          h(
+            'select',
+            { onChange: (e) => saveMeta({ utforming: { andreBoker: e.target.value } }) },
+            h('option', { value: 'fremst', selected: (u.andreBoker || 'fremst') === 'fremst' }, 'Fremst i boka, før tittelsida'),
+            h('option', { value: 'bakarst', selected: u.andreBoker === 'bakarst' }, 'Bakarst i boka'),
+            h('option', { value: 'nei', selected: u.andreBoker === 'nei' }, 'Ikkje med i denne boka')
+          )
+        ),
+        h('div', { class: 'actions' }, h('button', { class: 'btn', onClick: () => editBookList().then(fillInfo) }, 'Endre lista'))
+      ),
+      h(
+        'section',
+        { style: { display: 'flex', justifyContent: 'flex-end' } },
+        h(
+          'button',
+          {
+            class: 'btn quiet',
+            onClick: async () => {
+              const ok = await confirmBox({
+                title: 'Ta bort boka?',
+                text: `«${meta.tittel}» blir flytta til mappa «.papirkorg» inne i Bokverkstaden-mappa. Ingenting blir sletta for godt.`,
+                okLabel: 'Ta bort boka'
+              });
+              if (!ok) return;
+              await flush();
+              try {
+                await api.removeBook(state.book.id);
+                state.book = null;
+                await go('bibliotek');
+                loadBooks();
+              } catch (e) {
+                toast(e.message, true);
+              }
+            }
+          },
+          icon('trash', 20),
+          'Ta bort denne boka'
+        )
+      )
+    )
+  );
+}
+
+async function editBookList() {
+  const author = await api.getAuthor();
+  const rows = (author.boker || []).map((b) => ({ ...b }));
+  const list = h('div', { class: 'booklist' });
+  const draw = () => {
+    clear(list);
+    if (!rows.length) list.append(h('p', { class: 'muted' }, 'Ingen bøker enno. Trykk «Legg til ei bok».'));
+    rows.forEach((b, i) => {
+      const inp = (key, ph) => {
+        const el = h('input', { type: 'text', placeholder: ph, 'aria-label': ph });
+        el.value = b[key] || '';
+        el.addEventListener('input', () => (b[key] = el.value));
+        return el;
+      };
+      list.append(
+        h(
+          'div',
+          { class: 'bookrow' },
+          inp('gruppe', 'Gruppe'),
+          inp('tittel', 'Tittel'),
+          inp('om', 'Til dømes «Roman, Samlaget»'),
+          inp('aar', 'År'),
+          h(
+            'div',
+            { class: 'tools' },
+            h('button', { class: 'btn quiet', 'aria-label': 'Flytt opp', disabled: i === 0, onClick: () => { rows.splice(i - 1, 0, rows.splice(i, 1)[0]); draw(); } }, icon('up', 20)),
+            h('button', { class: 'btn quiet', 'aria-label': 'Flytt ned', disabled: i === rows.length - 1, onClick: () => { rows.splice(i + 1, 0, rows.splice(i, 1)[0]); draw(); } }, icon('down', 20)),
+            h('button', { class: 'btn quiet', 'aria-label': 'Ta bort', onClick: () => { rows.splice(i, 1); draw(); } }, icon('trash', 20))
+          )
+        )
+      );
+    });
+  };
+  draw();
+  return new Promise((resolve) => {
+    modal({
+      title: 'Bøker du har gitt ut',
+      wide: true,
+      content: h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+        h('p', { class: 'muted', style: { margin: 0, fontSize: '18px' } }, 'Gruppe er ei overskrift som «Romanar på norsk». Bøker med same gruppe blir samla.'),
+        h('div', { class: 'bookhead' }, h('span', {}, 'Gruppe'), h('span', {}, 'Tittel'), h('span', {}, 'Om boka'), h('span', {}, 'År'), h('span', {})),
+        list,
+        h(
+          'div',
+          {},
+          h(
+            'button',
+            {
+              class: 'btn',
+              onClick: () => {
+                rows.push({ gruppe: rows.length ? rows[rows.length - 1].gruppe : '', tittel: '', om: '', aar: '' });
+                draw();
+                const last = list.querySelectorAll('.bookrow');
+                if (last.length) last[last.length - 1].querySelectorAll('input')[1].focus();
+              }
+            },
+            icon('plus'),
+            'Legg til ei bok'
+          )
+        )
+      ),
+      actions: [
+        {
+          label: 'Lagre lista',
+          primary: true,
+          onClick: async () => {
+            try {
+              await api.saveAuthor({ ...author, boker: rows });
+              toast('Lista er lagra.');
+            } catch (e) {
+              toast(e.message, true);
+            }
+          }
+        },
+        { label: 'Avbryt' }
+      ],
+      onClose: () => resolve()
+    });
+  });
+}
+
 // ---------- utforming ----------
 
 function renderLayout() {
@@ -757,15 +994,15 @@ function renderLayout() {
     await setU({ skriftstorleik: v });
   };
 
-  const check = (label, key, invert = false) =>
+  const check = (label, key, def = true) =>
     h(
       'label',
       { class: 'check' },
       h('input', {
         type: 'checkbox',
-        checked: invert ? !u[key] : u[key] !== false,
+        checked: u[key] == null ? def : !!u[key],
         onChange: async (e) => {
-          const v = invert ? !e.target.checked : e.target.checked;
+          const v = e.target.checked;
           u[key] = v;
           await setU({ [key]: v });
         }
@@ -805,6 +1042,7 @@ function renderLayout() {
       check('Nytt kapittel byrjar på høgre side', 'hogreside'),
       check('Innhaldsliste fremst i boka', 'innhald'),
       check('Skriv «kapittel 1, 2, 3» over titlane', 'kapittelnummer'),
+      check('Stor forbokstav i starten av kvart kapittel', 'forbokstav', false),
       h(
         'label',
         { class: 'check' },
@@ -1009,13 +1247,10 @@ function renderCover() {
   const side = h(
     'aside',
     { class: 'side' },
-    field('Tittel', meta.tittel, (v) => saveMeta({ tittel: v.trim() || 'Utan tittel' }).then(() => (document.querySelector('.topbar .title').textContent = state.book.meta.tittel))),
-    field('Undertittel (kan stå tom)', meta.undertittel, (v) => saveMeta({ undertittel: v.trim() })),
-    field('Namnet ditt slik det skal stå på boka', meta.forfattar, (v) => saveMeta({ forfattar: v.trim() })),
+    h('p', { class: 'muted', style: { margin: 0, fontSize: '18px' } }, 'Tittelen og namnet ditt endrar du under ', h('b', {}, 'Om boka'), '.'),
     field('Tekst på baksida', o.baksidetekst, (v) => saveMeta({ omslag: { baksidetekst: v } }), { multiline: true, placeholder: 'Skriv nokre setningar om kva boka handlar om.' }),
     imgRow,
     h('fieldset', { style: { border: 'none', margin: 0, padding: 0 } }, h('legend', { style: { fontWeight: 700, padding: 0, marginBottom: '8px' } }, 'Farge på omslaget'), swatches),
-    field('ISBN (kan stå tom)', meta.isbn, (v) => saveMeta({ isbn: v.trim() }), { placeholder: 'Får du frå Amazon eller Nasjonalbiblioteket' })
   );
 
   app.append(

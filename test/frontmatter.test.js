@@ -1,0 +1,69 @@
+'use strict';
+// Tittelsider, «Av same forfattar», forord, kapitteltitlar og stor forbokstav.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const JSZip = require('jszip');
+const { Library } = require('../src/core/library');
+const { Builder } = require('../src/core/builder');
+const { Typesetter, buildInterior } = require('../src/core/typst');
+const { importFile } = require('../src/core/importer');
+const { planChapters } = require('../src/core/plan');
+
+const ROOT = path.join(__dirname, '..');
+const bin = process.env.TYPST_BIN || path.join(ROOT, 'vendor', 'typst', 'typst');
+const ts = new Typesetter({ bin, fontDir: path.join(ROOT, 'assets', 'fonts') });
+
+const AVSNITT = 'Det var tidleg i september då eg gjekk opp til stupet for første gong. Lyngen var våt etter natta, og over fjorden låg tåka så tett at eg ikkje kunne sjå fjella på andre sida.';
+
+test('Word-liknande bok med tittelsider blir rydda', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bv-fm-'));
+  const lib = new Library(path.join(tmp, 'Bokverkstaden'));
+  const res = await importFile(path.join(__dirname, 'fixtures', 'framside.md'));
+  assert.equal(res.title, 'Fjellet si dagbok');
+  assert.equal(res.front.isbn, '9798000000000');
+  assert.equal(res.front.forfattar, 'Ola N. Nordmann');
+  assert.equal(res.front.bibliografi.length, 4);
+  assert.equal(res.front.forord.title, 'Om korleis Fjellet si dagbok vart skriven');
+  assert.deepEqual(res.chapters.map((c) => c.title), ['Dagen etter', 'Morgonen', 'Kvelden']);
+
+  // Same flyt som i appen
+  const id = lib.create({ tittel: res.title, forfattar: res.front.forfattar });
+  lib.saveMeta(id, { undertittel: res.front.undertittel, isbn: res.front.isbn, kolofon: res.front.kolofon.join('\n'), utforming: { forbokstav: true } });
+  lib.mergeAuthorBooks(res.front.bibliografi);
+  lib.addChapter(id, { title: res.front.forord.title, md: res.front.forord.md, kind: 'forord' });
+  for (const c of res.chapters) lib.addChapter(id, { title: c.title, md: c.md + '\n\n' + Array(40).fill(AVSNITT).join('\n\n') });
+  // Eit gammalt kapittel med «Kapittel 4 –» i tittelen skal òg bli rydda
+  lib.addChapter(id, { title: 'Kapittel 4 – Natta', md: AVSNITT });
+
+  const book = lib.load(id);
+  const plan = planChapters(book);
+  assert.equal(plan[0].kind, 'forord');
+  assert.equal(plan[0].label, null);
+  assert.deepEqual(plan.slice(1).map((c) => [c.number, c.title, c.label]), [
+    [1, 'Dagen etter', 'kapittel 1'],
+    [2, 'Morgonen', 'kapittel 2'],
+    [3, 'Kvelden', 'kapittel 3'],
+    [4, 'Natta', 'kapittel 4']
+  ]);
+  const src = buildInterior(book).source;
+  assert.match(src, /Av same forfattar/);
+  assert.match(src, /#dropcap\(\[E\], \(\[#mk\(\d+\);#smallcaps\[g\]\]/);
+
+  const b = new Builder(ts);
+  const out = await b.export(book, { kdp: true, epub: true, pdf: false });
+  const epub = out.files.find((f) => f.endsWith('.epub'));
+  const zip = await JSZip.loadAsync(fs.readFileSync(epub));
+  const andre = await zip.file('OEBPS/andre-boker.xhtml').async('string');
+  assert.match(andre, /Havet/);
+  const tittel = await zip.file('OEBPS/tittel.xhtml').async('string');
+  assert.match(tittel, /ISBN 9798000000000|9798000000000/);
+  fs.writeFileSync(path.join(ROOT, 'test', 'out-path-fm.txt'), out.folder);
+
+  // Bakarst
+  lib.saveMeta(id, { utforming: { andreBoker: 'bakarst' } });
+  const src2 = buildInterior(lib.load(id)).source;
+  assert.ok(src2.lastIndexOf('Av same forfattar') > src2.indexOf('kap-1>'));
+});

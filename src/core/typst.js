@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const kdp = require('./kdp');
-const { parseChapter } = require('./markdown');
+const { planChapters, colophonLines, otherBooks, words } = require('./plan');
 const { imageSize } = require('./imagesize');
 
 const LANG = {
@@ -101,6 +101,7 @@ function buildInterior(book, opts = {}) {
   const variant = opts.variant || 'trykk';
   const print = variant === 'trykk';
   const lang = LANG[meta.spraak] || LANG.nn;
+  const w = words(meta);
   const trim = kdp.TRIMS[u.storleik] || kdp.TRIMS['6x9'];
   const bleed = print && !!u.utfallande;
   const pagesHint = opts.pagesHint || 200;
@@ -109,13 +110,18 @@ function buildInterior(book, opts = {}) {
   const mal = u.mal || 'roman';
   const dikt = mal === 'dikt';
   const hogreside = print && u.hogreside !== false;
-  const visNr = u.kapittelnummer !== false;
+  const forbokstav = !!u.forbokstav && !dikt;
   const B = bleed ? kdp.BLEED_IN : 0;
+  const toRecto = print ? '#pagebreak(to: "odd", weak: true)' : '#pagebreak(weak: true)';
 
   const pageW = trim.w + B;
   const pageH = trim.h + 2 * B;
   const textW = trim.w - m.inside - m.outside;
   const textH = trim.h - m.top - m.bottom;
+
+  const plan = planChapters(book);
+  const others = otherBooks(meta, book.author);
+  const bibWhere = others.length ? u.andreBoker || 'fremst' : 'nei';
 
   const L = [];
   L.push('// Laga av Bokverkstaden. Ikkje rediger: fila blir laga på nytt kvar gong.');
@@ -129,13 +135,39 @@ function buildInterior(book, opts = {}) {
   L.push('#set footnote.entry(separator: line(length: 25%, stroke: 0.4pt), gap: 0.5em)');
   L.push('#show footnote.entry: set text(size: 0.82em)');
   L.push('#show footnote.entry: set par(first-line-indent: 0pt, justify: true)');
+  L.push('#show heading: set text(hyphenate: false)');
   L.push('#let mk(i) = context [#metadata((i: i, s: counter(page).display(), p: here().page()))<blokk>]');
+  L.push(`#let dropcap(letter, words, n: 2) = context {
+  let w = ${n(textW)}in
+  let lines(k) = range(k).map(_ => [X]).join(linebreak())
+  let refN = measure(block(width: w, par(first-line-indent: 0pt, lines(n)))).height
+  let one = measure(text(top-edge: "cap-height", bottom-edge: "baseline")[X]).height
+  let target = measure(block(width: w, { set text(top-edge: "cap-height", bottom-edge: "baseline"); par(first-line-indent: 0pt, lines(n)) })).height
+  let cap = text(size: text.size * (target / one), top-edge: "cap-height", bottom-edge: "baseline", weight: 400, letter)
+  let cw = measure(cap).width + 0.25em.to-absolute()
+  let w2 = w - cw
+  let fits(k) = measure(block(width: w2, par(first-line-indent: 0pt, words.slice(0, k).join([ ])))).height <= refN + 0.5pt
+  let lo = 0
+  let hi = words.len()
+  while lo < hi {
+    let mid = calc.ceil((lo + hi) / 2)
+    if fits(mid) { lo = mid } else { hi = mid - 1 }
+  }
+  let more = lo < words.len()
+  let all = words.join([ ])
+  // Kort avsnitt (under to linjer): stor bokstav på linja i staden.
+  if not more and measure(block(width: w2, par(first-line-indent: 0pt, all))).height < refN - 1pt {
+    par(first-line-indent: 0pt, box(text(size: 2.3em, top-edge: "cap-height", bottom-edge: "baseline", weight: 400, letter)) + all)
+    return
+  }
+  block(above: par.spacing, below: par.leading, grid(columns: (cw, w2), cap, par(first-line-indent: 0pt, words.slice(0, lo).join([ ]) + if more { linebreak(justify: true) })))
+  if more { par(first-line-indent: 0pt, words.slice(lo).join([ ])) }
+}`);
   L.push(`#let boktittel = ${str(meta.tittel || '')}`);
   L.push('');
-  // Hjelparar for topptekst og sidetal.
   L.push(`#let tom-side(p) = {
   let slutt = query(<kapittelslutt>).map(m => m.location().page())
-  let start = query(heading.where(level: 1)).map(h => h.location().page())
+  let start = (query(heading.where(level: 1)) + query(<ekstrastart>)).map(h => h.location().page()).sorted()
   if start.len() == 0 { return false }
   slutt.zip(start).any(((e, s)) => p > e and p < s)
 }
@@ -161,7 +193,7 @@ function buildInterior(book, opts = {}) {
   header: context {
     let p = here().page()
     if framfor(p) or tom-side(p) or kapittelstart(p) { return }
-    set text(size: 0.82em, tracking: 0.08em)
+    set text(size: 0.82em, tracking: 0.08em, hyphenate: false)
     ${print ? `if calc.even(p) { align(center, smallcaps(lower(boktittel))) } else { align(center, smallcaps(lower(gjeldande-kapittel(p)))) }` : `align(center, smallcaps(lower(gjeldande-kapittel(p))))`}
   },
   footer: context {
@@ -182,54 +214,84 @@ function buildInterior(book, opts = {}) {
   L.push(`#show heading.where(level: 3): it => block(above: 1.2em, below: 0.7em, text(weight: 600, it.body))`);
   L.push('');
 
-  // ---------- framside (skjerm) / tittelside ----------
+  const frontPage = (body) => {
+    L.push('#page(header: none, footer: none)[');
+    L.push('  #set par(first-line-indent: 0pt, justify: false)');
+    L.push('  #set text(hyphenate: false)');
+    body();
+    L.push(']');
+  };
+  const alsoBy = () => {
+    L.push('  #v(10%)');
+    L.push(`  #align(center)[#text(size: 1.35em)[${esc(w.alsoBy)}]]`);
+    L.push('  #v(1.6em)');
+    L.push('  #set text(size: 0.9em)');
+    L.push('  #set par(hanging-indent: 1.2em)');
+    for (const g of others) {
+      if (g.name) L.push(`  #block(above: 1.3em, below: 0.6em, text(style: "italic", size: 1.05em)[${esc(g.name)}])`);
+      for (const b of g.books) {
+        const rest = [b.om, b.aar].map((x) => String(x || '').trim()).filter(Boolean).join(', ');
+        L.push(`  #block(above: 0.45em, below: 0.45em)[#strong[${esc(b.tittel.trim())}]${rest ? '. ' + esc(rest) : ''}]`);
+      }
+    }
+  };
+
+  // ---------- framside (skjerm) ----------
   if (!print) {
     L.push(coverFrontPage(book, { w: trim.w, h: trim.h, standalone: false }));
     L.push('#pagebreak()');
   }
+  // Smusstittel og «Av same forfattar» på baksida av henne.
+  if (bibWhere === 'fremst') {
+    frontPage(() => {
+      L.push('  #v(28%)');
+      L.push(`  #align(center)[#text(size: 1.6em)[${esc(meta.tittel || '')}]]`);
+    });
+    frontPage(alsoBy);
+  }
   // Tittelside
-  L.push('#page(header: none, footer: none)[');
-  L.push('  #set par(first-line-indent: 0pt, justify: false)');
-  L.push('  #v(22%)');
-  L.push(`  #align(center)[#text(size: 2.6em)[${esc(meta.tittel || '')}]]`);
-  if (meta.undertittel) L.push(`  #align(center)[#v(0.4em)#text(size: 1.2em, style: "italic")[${esc(meta.undertittel)}]]`);
-  L.push('  #v(1fr)');
-  L.push(`  #align(center)[#text(size: 1.25em)[${esc(meta.forfattar || '')}]]`);
-  L.push('  #v(12%)');
-  L.push(']');
+  frontPage(() => {
+    L.push('  #v(20%)');
+    L.push(`  #align(center)[#text(size: 2.5em)[${esc(meta.tittel || '')}]]`);
+    if (meta.undertittel) L.push(`  #align(center)[#v(0.6em)#block(width: 85%, text(size: 1.2em, style: "italic")[${esc(meta.undertittel)}])]`);
+    L.push('  #v(1fr)');
+    L.push(`  #align(center)[#text(size: 1.3em)[${esc(meta.forfattar || '')}]]`);
+    L.push('  #v(10%)');
+    if (meta.forlag) L.push(`  #align(center)[#text(size: 0.9em, tracking: 0.08em)[#smallcaps[${esc(meta.forlag)}]]]`);
+  });
   // Kolofon (baksida av tittelsida)
-  const year = new Date().getFullYear();
-  L.push('#page(header: none, footer: none)[');
-  L.push('  #set par(first-line-indent: 0pt, justify: false)');
-  L.push('  #set text(size: 0.85em)');
-  L.push('  #v(1fr)');
-  L.push(`  © ${year} ${esc(meta.forfattar || '')} \\`);
-  L.push(`  ${esc(lang.rights)}`);
-  if (meta.isbn) L.push(`  \\ ISBN ${esc(meta.isbn)}`);
-  L.push(']');
+  frontPage(() => {
+    L.push('  #set text(size: 0.85em)');
+    L.push('  #v(1fr)');
+    for (const line of colophonLines(meta)) L.push(line.trim() ? `  #block(above: 0pt, below: 0.35em)[${esc(line)}]` : '  #v(0.8em)');
+  });
 
   // Innhaldsliste
-  if (u.innhald !== false && book.chapters.length > 1) {
-    L.push('#page(header: none, footer: none)[');
-    L.push('  #set par(first-line-indent: 0pt, justify: false)');
-    L.push('  #v(12%)');
-    L.push(`  #align(center)[#text(size: 1.5em)[${esc(lang.contents)}]]`);
-    L.push('  #v(2em)');
-    L.push('  #show outline.entry: it => block(above: 0.9em, link(it.element.location(), it.indented(none, [#it.body() #box(width: 1fr, repeat[#h(0.25em).#h(0.25em)]) #it.page()])))');
-    L.push('  #outline(title: none, depth: 1)');
-    L.push(']');
+  if (u.innhald !== false && plan.length > 1) {
+    L.push(toRecto);
+    frontPage(() => {
+      L.push('  #v(10%)');
+      L.push(`  #align(center)[#text(size: 1.5em)[${esc(w.contents)}]]`);
+      L.push('  #v(2em)');
+      for (const c of plan) {
+        const nrCell = c.number != null && u.kapittelnummer !== false && !dikt ? `${c.number}.` : '';
+        L.push(
+          `  #block(above: 0.75em, below: 0pt, link(<kap-${c.ci}>, grid(columns: (1.8em, 1fr, auto), column-gutter: 0.3em, [${nrCell}], [${esc(c.title)} #box(width: 1fr, repeat[#h(0.25em).#h(0.25em)])], context counter(page).at(<kap-${c.ci}>).first())))`
+        );
+      }
+    });
   }
   L.push('#metadata(none) <kapittelslutt>');
 
   // ---------- kapittel ----------
   let idx = 0;
-  const blockMap = []; // [{chapter, block}]
+  const blockMap = [];
   const images = [];
-  book.chapters.forEach((ch, ci) => {
-    const parsed = parseChapter(ch.md, ch.title || `Kapittel ${ci + 1}`);
+  plan.forEach((c, ci) => {
+    const parsed = c.parsed;
     const ctx = { footnotes: parsed.footnotes, keepLines: dikt };
     L.push('');
-    L.push(`// ---- ${parsed.title.replace(/\n/g, ' ')} ----`);
+    L.push(`// ---- ${c.title.replace(/\n/g, ' ')} ----`);
     L.push(hogreside ? '#pagebreak(to: "odd", weak: true)' : '#pagebreak(weak: true)');
     if (ci === 0) L.push('#counter(page).update(1)');
     L.push('#counter(footnote).update(0)');
@@ -237,19 +299,25 @@ function buildInterior(book, opts = {}) {
     blockMap.push({ chapter: ci, block: -1 });
     L.push(`#v(${dikt ? '8%' : '22%'})`);
     L.push(`#block(above: 0pt, below: 0pt)[#mk(${titleIdx})]`);
-    if (visNr && !dikt) {
-      L.push(`#align(center)[#text(size: 0.95em, tracking: 0.14em)[#smallcaps[${esc(lang.chapter)} ${ci + 1}]]]`);
+    if (c.label) {
+      L.push(`#align(center)[#text(size: 0.95em, tracking: 0.14em)[#smallcaps[${esc(c.label)}]]]`);
       L.push('#v(0.5em)');
     }
-    L.push(`= ${esc(parsed.title)}`);
+    L.push(`= ${esc(c.title)} <kap-${ci}>`);
+    let firstPara = true;
     parsed.blocks.forEach((b, bi) => {
       const i = idx++;
       blockMap.push({ chapter: ci, block: bi });
       switch (b.type) {
-        case 'paragraph':
+        case 'paragraph': {
           L.push('');
-          L.push(`#mk(${i});${inline(b.inline, ctx)}`);
+          let content;
+          if (firstPara && forbokstav && c.kind !== 'etterord') content = withInitial(b.inline, ctx, `#mk(${i});`);
+          else content = `#mk(${i});` + inline(b.inline, ctx);
+          firstPara = false;
+          L.push(content);
           break;
+        }
         case 'heading':
           L.push('');
           L.push(`${'='.repeat(b.level)} #mk(${i});${inline(b.inline, ctx)}`);
@@ -257,9 +325,9 @@ function buildInterior(book, opts = {}) {
         case 'quote':
           L.push('');
           L.push(`#pad(left: 1.6em, right: 1.6em, top: 0.4em, bottom: 0.4em)[#set text(size: 0.94em)`);
-          b.children.forEach((c, k) => {
+          b.children.forEach((ch, k) => {
             L.push('');
-            L.push((k === 0 ? `#mk(${i});` : '') + inline(c.inline, ctx));
+            L.push((k === 0 ? `#mk(${i});` : '') + inline(ch.inline, ctx));
           });
           L.push(']');
           break;
@@ -280,15 +348,15 @@ function buildInterior(book, opts = {}) {
           }
           const dim = imageSize(img.abs);
           const maxH = textH * (mal === 'minne' ? 0.72 : 0.6);
-          let w = textW;
-          let h = dim ? (textW * dim.h) / dim.w : maxH;
-          if (h > maxH) {
-            w = dim ? (maxH * dim.w) / dim.h : textW;
-            h = maxH;
+          let wd = textW;
+          let ht = dim ? (textW * dim.h) / dim.w : maxH;
+          if (ht > maxH) {
+            wd = dim ? (maxH * dim.w) / dim.h : textW;
+            ht = maxH;
           }
-          images.push({ index: i, src: b.src, abs: img.abs, px: dim, widthIn: w, chapter: ci });
+          images.push({ index: i, src: b.src, abs: img.abs, px: dim, widthIn: wd, chapter: ci });
           const cap = b.caption ? `, caption: [${esc(b.caption)}]` : '';
-          L.push(`#figure([#mk(${i})#metadata((bilete: ${i}))<biletmerke>#image(${str(img.rel)}, width: ${n(w)}in)]${cap})`);
+          L.push(`#figure([#mk(${i})#metadata((bilete: ${i}))<biletmerke>#image(${str(img.rel)}, width: ${n(wd)}in)]${cap})`);
           break;
         }
         default:
@@ -298,14 +366,70 @@ function buildInterior(book, opts = {}) {
     L.push('');
     L.push('#metadata(none) <kapittelslutt>');
   });
+
+  if (bibWhere === 'bakarst') {
+    L.push(toRecto);
+    frontPage(() => {
+      L.push('  #metadata(none) <ekstrastart>');
+      alsoBy();
+    });
+  }
   L.push('#context [#metadata((sider: here().page(), siste: counter(page).get().first()))<slutt>]');
 
   return {
     source: L.join('\n') + '\n',
     blockMap,
     images,
+    plan,
     geometry: { pageW, pageH, trimW: trim.w, trimH: trim.h, bleed: B, margins: m, textW, textH, print }
   };
+}
+
+// Stor forbokstav over to linjer. Teksten blir delt i ord, og Typst finn kor mange ord
+// som får plass ved sida av bokstaven.
+function flattenWords(tokens, ctx) {
+  const words = [];
+  let cur = '';
+  const push = () => {
+    if (cur) words.push(cur);
+    cur = '';
+  };
+  const walk = (toks, wrap) => {
+    for (const t of toks || []) {
+      if (t.type === 'text' && t.tokens) walk(t.tokens, wrap);
+      else if (t.type === 'text' || t.type === 'escape' || t.type === 'codespan') {
+        for (const part of String(t.text).split(/(\s+)/)) {
+          if (!part) continue;
+          if (/^\s+$/.test(part)) push();
+          else cur += wrap(esc(part));
+        }
+      } else if (t.type === 'strong') walk(t.tokens, (x) => wrap('#strong[' + x + ']'));
+      else if (t.type === 'em') walk(t.tokens, (x) => wrap('#emph[' + x + ']'));
+      else if (t.type === 'del') walk(t.tokens, (x) => wrap('#strike[' + x + ']'));
+      else if (t.type === 'link') walk(t.tokens, wrap);
+      else if (t.type === 'br') push();
+      else if (t.type === 'footnoteRef') cur += inline([t], ctx);
+    }
+  };
+  walk(tokens, (x) => x);
+  push();
+  return words;
+}
+
+function withInitial(tokens, ctx, markerCall) {
+  const first = tokens && tokens[0];
+  if (!first || first.type !== 'text' || first.tokens) return markerCall + inline(tokens, ctx);
+  const m = /^([«»"'„“”‘’(\[–—-]*)(\p{L})(\p{L}*)([\s\S]*)$/u.exec(first.text);
+  if (!m) return markerCall + inline(tokens, ctx);
+  const words = flattenWords([{ ...first, text: m[4] }, ...tokens.slice(1)], ctx);
+  const sc = m[3] ? `#smallcaps[${esc(m[3].toLowerCase())}]` : '';
+  if (sc) {
+    if (m[4] && !/^\s/.test(m[4]) && words.length) words[0] = sc + words[0];
+    else words.unshift(sc);
+  }
+  if (!words.length) words.push('');
+  words[0] = markerCall + words[0];
+  return `#dropcap([${esc(m[1])}${esc(m[2])}], (${words.map((x) => '[' + x + ']').join(', ')},))`;
 }
 
 // ---------- omslag ----------

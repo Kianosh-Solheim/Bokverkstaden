@@ -3,7 +3,7 @@
 - Brukaren av appen er 80 år. Grensesnittet er på **nynorsk**, med store knappar (minst 52 px), klare ord og ingen faguttrykk. Ikkje legg til val som ikkje trengst.
 - Bøkene er Markdown-filer i `Dokument/Bokverkstaden/<Tittel>/kapittel/`. Endringar må aldri kunne øydeleggje eller miste tekst: bruk `writeAtomic`, ta tryggleikskopi (`lib.snapshot`) før alt som slettar eller erstattar.
 - Motoren (`src/core/`) skal fungere utan Electron, og `npm test` skal gå grønt før ein ny versjon.
-- Blokkrekkjefølgja i `typst.js` (`buildInterior`) og `epub.js` må vere lik: sidetala i e-boka kjem frå `<blokk>`-merka i Typst.
+- Blokkrekkjefølgja i `typst.js` (`buildInterior`) og `epub.js` må vere lik: sidetala i e-boka kjem frå `<blokk>`-merka i Typst. Begge brukar `plan.js` for kapittelrekkjefølgje, nummer og titlar.
 
 ## Ny versjon (det appen hos far hentar)
 

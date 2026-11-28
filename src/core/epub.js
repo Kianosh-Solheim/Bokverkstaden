@@ -4,8 +4,9 @@
 const fs = require('fs');
 const path = require('path');
 const JSZip = require('jszip');
-const { parseChapter, inlineHtml, escHtml } = require('./markdown');
+const { inlineHtml, escHtml } = require('./markdown');
 const { LANG } = require('./typst');
+const { planChapters, colophonLines, otherBooks, words } = require('./plan');
 
 const MEDIA = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
 
@@ -52,6 +53,12 @@ nav ol { list-style: none; padding-left: 0; }
 nav li { margin: 0.4em 0; }
 .omslag { margin: 0; padding: 0; text-align: center; }
 .omslag img { max-width: 100%; max-height: 100%; }
+.initial { float: left; font-size: 3.2em; line-height: 0.82; margin: 0.06em 0.08em 0 0; }
+.kapitelar { font-variant: small-caps; letter-spacing: 0.03em; }
+h1, h2, .tittelside p { -webkit-hyphens: none; hyphens: none; }
+.andre-boker h2 { text-align: center; font-weight: normal; font-style: normal; font-size: 1.4em; margin: 2em 0 1.4em; }
+.andre-boker p { text-indent: 0; text-align: left; margin: 0.4em 0; padding-left: 1.2em; text-indent: -1.2em; }
+.andre-boker p.gruppe { font-style: italic; margin-top: 1.4em; padding-left: 0; text-indent: 0; }
 `;
 
 /**
@@ -64,8 +71,23 @@ async function buildEpub(book, built, markers, coverPng, outFile) {
   const meta = book.meta;
   const L = LANG[meta.spraak] || LANG.nn;
   const lang = L.region ? `${L.code}-${L.region}` : L.code;
-  const dikt = (meta.utforming || {}).mal === 'dikt';
-  const visNr = (meta.utforming || {}).kapittelnummer !== false && !dikt;
+  const u = meta.utforming || {};
+  const dikt = u.mal === 'dikt';
+  const forbokstav = !!u.forbokstav && !dikt;
+  const W = words(meta);
+  const plan = planChapters(book);
+  const others = otherBooks(meta, book.author);
+  const bibWhere = others.length ? u.andreBoker || 'fremst' : 'nei';
+  const alsoByHtml = () =>
+    `<section epub:type="other-credits" class="andre-boker"><h2>${escHtml(W.alsoBy)}</h2>\n` +
+    others
+      .map(
+        (g) =>
+          (g.name ? `<p class="gruppe">${escHtml(g.name)}</p>\n` : '') +
+          g.books.map((b) => `<p class="bok"><strong>${escHtml(b.tittel)}</strong>${[b.om, b.aar].filter((x) => String(x || '').trim()).length ? '. ' + escHtml([b.om, b.aar].filter((x) => String(x || '').trim()).join(', ')) : ''}</p>`).join('\n')
+      )
+      .join('\n') +
+    '</section>';
 
   // Fysisk side → sidetal i boka.
   const byIndex = new Map();
@@ -128,19 +150,24 @@ async function buildEpub(book, built, markers, coverPng, outFile) {
 <p class="tittel">${escHtml(meta.tittel || '')}</p>
 ${meta.undertittel ? `<p class="undertittel">${escHtml(meta.undertittel)}</p>` : ''}
 <p class="forfattar">${escHtml(meta.forfattar || '')}</p>
+${meta.forlag ? `<p class="forfattar" style="font-size:0.9em;margin-top:2em">${escHtml(meta.forlag)}</p>` : ''}
 </section>
-<section epub:type="copyright-page"><p class="kolofon">© ${year} ${escHtml(meta.forfattar || '')}<br/>${escHtml(L.rights)}${meta.isbn ? '<br/>ISBN ' + escHtml(meta.isbn) : ''}</p></section>`
+<section epub:type="copyright-page"><p class="kolofon">${colophonLines(meta).map((l) => escHtml(l)).join('<br/>')}</p></section>`
     )
   );
   manifest.push({ id: 'tittel', href: 'tittel.xhtml', type: 'application/xhtml+xml' });
   spine.push('tittel');
+  if (bibWhere !== 'nei') {
+    zip.file('OEBPS/andre-boker.xhtml', xhtml(lang, W.alsoBy, alsoByHtml()));
+    manifest.push({ id: 'andre', href: 'andre-boker.xhtml', type: 'application/xhtml+xml' });
+    if (bibWhere === 'fremst') spine.push('andre');
+  }
 
   // Kapittel
   let gi = 0; // global blokkindeks, same rekkjefølgje som i Typst
   let lastP = offset; // siste fysiske side vi har lagt inn merke for
-  const parsedAll = book.chapters.map((ch, ci) => parseChapter(ch.md, ch.title || `Kapittel ${ci + 1}`));
-
-  parsedAll.forEach((parsed, ci) => {
+  plan.forEach((c, ci) => {
+    const parsed = c.parsed;
     const file = `kapittel-${String(ci + 1).padStart(3, '0')}.xhtml`;
     const parts = [];
     const notes = [];
@@ -185,16 +212,23 @@ ${meta.undertittel ? `<p class="undertittel">${escHtml(meta.undertittel)}</p>` :
 
     // Tittel
     parts.push(pageMarks(gi++));
-    if (visNr) parts.push(`<p class="kapittel-nr">${escHtml(L.chapter)} ${ci + 1}</p>`);
-    parts.push(`<h1 id="kap-${ci + 1}"${visNr ? '' : ' class="utan-nr"'}>${escHtml(parsed.title)}</h1>`);
-    toc.push({ title: parsed.title, href: `${file}#kap-${ci + 1}` });
+    if (c.label) parts.push(`<p class="kapittel-nr">${escHtml(c.label)}</p>`);
+    parts.push(`<h1 id="kap-${ci + 1}"${c.label ? '' : ' class="utan-nr"'}>${escHtml(c.title)}</h1>`);
+    toc.push({ title: c.number != null && c.label ? `${c.number}. ${c.title}` : c.title, href: `${file}#kap-${ci + 1}` });
 
+    let firstPara = true;
     for (const b of parsed.blocks) {
       const mark = pageMarks(gi++);
       switch (b.type) {
-        case 'paragraph':
-          parts.push(`${mark}<p>${inl(b.inline)}</p>`);
+        case 'paragraph': {
+          let html = inl(b.inline);
+          if (firstPara && forbokstav && c.kind !== 'etterord') {
+            html = html.replace(/^((?:[«»"'„“”‘’(\[–—-]|&quot;)*)(\p{L})(\p{L}*)/u, (m0, a, l, rest) => `${a}<span class="initial">${l}</span>${rest ? `<span class="kapitelar">${rest.toLowerCase()}</span>` : ''}`);
+          }
+          firstPara = false;
+          parts.push(`${mark}<p>${html}</p>`);
           break;
+        }
         case 'heading':
           parts.push(`${mark}<h${b.level}>${inl(b.inline)}</h${b.level}>`);
           break;
@@ -229,10 +263,12 @@ ${meta.undertittel ? `<p class="undertittel">${escHtml(meta.undertittel)}</p>` :
       parts.push('</section>');
     }
 
-    zip.file('OEBPS/' + file, xhtml(lang, parsed.title, `<section epub:type="chapter" role="doc-chapter"${dikt ? ' class="dikt"' : ''}>\n${parts.join('\n')}\n</section>`));
+    zip.file('OEBPS/' + file, xhtml(lang, c.title, `<section epub:type="chapter" role="doc-chapter"${dikt ? ' class="dikt"' : ''}>\n${parts.join('\n')}\n</section>`));
     manifest.push({ id: 'kap-' + (ci + 1), href: file, type: 'application/xhtml+xml' });
     spine.push('kap-' + (ci + 1));
   });
+
+  if (bibWhere === 'bakarst') spine.push('andre');
 
   // Navigasjon (EPUB 3)
   const nav = `<nav epub:type="toc" id="toc" role="doc-toc"><h1>${escHtml(L.contents)}</h1><ol>

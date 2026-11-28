@@ -197,3 +197,18 @@ input.chap-title:hover, input.chap-title:focus { border-bottom-color: var(--line
 #toast.show { display: block; }
 #toast.err { background: var(--error); }
 .empty { padding: 40px; text-align: center; color: var(--muted); }
+
+.dialog.wide { width: min(1120px, 100%); }
+.booklist { display: flex; flex-direction: column; gap: 10px; max-height: 56vh; overflow: auto; padding-right: 4px; }
+.bookrow { display: grid; grid-template-columns: 1.1fr 1.6fr 1.6fr 90px auto; gap: 8px; align-items: center; }
+.bookrow input { min-width: 0; width: 100%; font-size: 18px; }
+.bookrow .tools { display: flex; gap: 4px; }
+.bookrow .tools .btn { min-height: 44px; width: 44px; padding: 0; }
+.bookhead { display: grid; grid-template-columns: 1.1fr 1.6fr 1.6fr 90px 140px; gap: 8px; font-weight: 700; font-size: 17px; color: var(--muted); }
+.form { max-width: 820px; width: 100%; margin: 0 auto; padding: 32px 32px 64px; display: flex; flex-direction: column; gap: 24px; }
+.form h1 { font-family: var(--book); font-weight: 500; font-size: 48px; line-height: 1.1; }
+.form .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px; }
+.form .help { color: var(--muted); font-size: 18px; font-weight: 400; }
+.kindsel { display: flex; align-items: center; gap: 10px; font-size: 17px; color: var(--muted); margin-bottom: 6px; }
+.kindsel select { min-height: 44px; font-size: 17px; }
+.chap .n.slag { font-size: 15px; min-width: 26px; font-style: italic; }

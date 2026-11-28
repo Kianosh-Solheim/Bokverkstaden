@@ -6,9 +6,11 @@ Laga for å vere enkel å bruke, med store knappar og nynorsk grensesnitt.
 ## Kva appen gjer
 
 - **Skriv**: Word-liknande skrivefelt med overskrift, feit, kursiv, sitat, fotnote, bilete og skilje (* * *). Stavekontroll (macOS sin, på nynorsk, bokmål eller britisk engelsk).
-- **Hent inn**: Word-filer (`.docx`, med fotnotar og bilete) og Markdown-filer. Boka blir delt i kapittel ved overskriftene.
-- **Utforming**: tre bokmalar (roman, minnebok med bilete, dikt), bokstorleik, tekststorleik, kapittel på høgre side, innhaldsliste. Førehandsvising av oppslag med margane for trykk.
-- **Omslag**: tittel, forfattar, baksidetekst, bilete og farge. Ryggen blir rekna ut frå sidetalet.
+- **Hent inn**: Word-filer (`.docx`, med fotnotar og bilete) og Markdown-filer. Boka blir delt i kapittel ved overskriftene og ved linjer som «Kapittel 3 – Tittel». Tittelsider før første kapittel blir lesne: tittel, undertittel, forfattar, ISBN, rettar/kontakt, «Av same forfattar» og forord.
+- **Kapitteltitlar**: «Kapittel 2 – Morgonen» blir sett som «kapittel 2» over «Morgonen». Kapittel kan merkast som forord eller etterord (frontmatter i Markdown-fila: `slag: forord`).
+- **Utforming**: tre bokmalar (roman, minnebok med bilete, dikt), bokstorleik, tekststorleik, kapittel på høgre side, innhaldsliste, stor forbokstav over to linjer. Førehandsvising av oppslag med margane for trykk.
+- **Om boka**: tittel, undertittel, forfattar, forlag, ISBN, år og sida bak tittelsida (kolofon). Liste over andre bøker forfattaren har gitt ut (felles for alle bøkene, lagra i `Bokverkstaden/forfattar.json`), fremst eller bakarst i boka.
+- **Omslag**: baksidetekst, bilete og farge. Ryggen blir rekna ut frå sidetalet.
 - **Lag bok**:
   - KDP-innmat (PDF) med innermarg etter sidetalet, slik Amazon krev, og omslag (PDF) med 3,2 mm utfallande kant.
   - EPUB 3 med `page-list` (og NCX `pageList`), så lesebrett kan vise sidetala frå papirboka.

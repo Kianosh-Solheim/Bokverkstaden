@@ -190,6 +190,13 @@ function registerIpc() {
   handle('lib:addChapter', (id, opts) => lib.addChapter(id, opts));
   handle('lib:moveChapter', (id, file, delta) => lib.moveChapter(id, file, delta));
   handle('lib:deleteChapter', (id, file) => lib.deleteChapter(id, file));
+  handle('lib:setKind', (id, file, kind) => lib.setChapterKind(id, file, kind));
+  handle('lib:getAuthor', () => lib.getAuthor());
+  handle('lib:saveAuthor', (data) => lib.saveAuthor(data));
+  handle('lib:removeBook', (id) => {
+    touched.delete(id);
+    return lib.removeBook(id);
+  });
   handle('lib:versions', (id) => lib.listVersions(id));
   handle('lib:restore', (id, name) => lib.restoreVersion(id, name));
   handle('lib:backupStatus', () => lib.backupStatus());
@@ -228,16 +235,32 @@ function registerIpc() {
         pending.push({ name, buf });
         return 'bilete/' + name;
       });
+      const front = res.front;
       if (!bookId) {
-        bookId = lib.create({ tittel: res.title });
+        bookId = lib.create({ tittel: res.title, forfattar: (front && front.forfattar) || lib.getAuthor().namn || '' });
         touched.add(bookId);
+        if (front) {
+          lib.saveMeta(bookId, {
+            undertittel: front.undertittel || '',
+            isbn: front.isbn || '',
+            kolofon: (front.kolofon || []).join('\n')
+          });
+        }
       } else await lib.snapshot(bookId, 'før innhenting', true);
+      if (front && front.bibliografi && front.bibliografi.length) {
+        const a = lib.mergeAuthorBooks(front.bibliografi);
+        if (!a.namn && front.forfattar) lib.saveAuthor({ ...a, namn: front.forfattar });
+      }
       // Lagre bilete og rett opp namna i teksten.
       for (const p of pending) {
         const rel = lib.addImageBuffer(bookId, p.name, p.buf);
         if (rel !== 'bilete/' + p.name) for (const c of res.chapters) c.md = c.md.split('bilete/' + p.name).join(rel);
       }
       let last = null;
+      if (front && front.forord) {
+        lib.addChapter(bookId, { title: front.forord.title, md: front.forord.md, kind: 'forord' });
+        added++;
+      }
       for (const c of res.chapters) {
         last = lib.addChapter(bookId, { title: c.title || 'Kapittel', md: c.md });
         added++;

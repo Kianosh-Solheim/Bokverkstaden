@@ -25,17 +25,24 @@ app.on('browser-window-created', (e, win) => {
       await wait(1500);
       await shot('2-skriv');
       await js(`[...document.querySelectorAll('.step')][1].click()`);
-      await wait(4000);
-      await shot('3-utforming');
+      await wait(1500);
+      await shot('3-omboka');
+      await js(`[...document.querySelectorAll('.btn')].find(b => b.textContent.includes('Endre lista')).click()`);
+      await wait(1500);
+      await shot('3b-lista');
+      await js(`document.querySelector('.veil').remove()`);
       await js(`[...document.querySelectorAll('.step')][2].click()`);
-      await wait(4000);
-      await shot('4-omslag');
+      await wait(5000);
+      await shot('4-utforming');
       await js(`[...document.querySelectorAll('.step')][3].click()`);
       await wait(4000);
-      await shot('5-lagbok');
+      await shot('5-omslag');
+      await js(`[...document.querySelectorAll('.step')][4].click()`);
+      await wait(5000);
+      await shot('6-lagbok');
       await js(`document.querySelector('.btn.huge').click()`);
       await wait(8000);
-      await shot('6-ferdig');
+      await shot('7-ferdig');
     } catch (err) {
       console.error(err);
     }

@@ -5,3 +5,4 @@ renderer/dist/
 test/out-path.txt
 .DS_Store
 *.log
+test/out-path-fm.txt

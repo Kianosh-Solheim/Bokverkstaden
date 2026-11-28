@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const JSZip = require('jszip');
-const { parseChapter, countWords } = require('./markdown');
+const { parseChapter, countWords, setFrontmatter } = require('./markdown');
 const { safeName } = require('./builder');
 
 const SNAPSHOT_EVERY_MS = 10 * 60 * 1000;
@@ -34,6 +34,9 @@ function defaultMeta(tittel, forfattar) {
     undertittel: '',
     forfattar: forfattar || '',
     isbn: '',
+    forlag: '',
+    aar: String(new Date().getFullYear()),
+    kolofon: '',
     spraak: 'nn',
     kapittel: [],
     utforming: {
@@ -44,7 +47,9 @@ function defaultMeta(tittel, forfattar) {
       innhald: true,
       kapittelnummer: true,
       papir: 'kvitt',
-      utfallande: false
+      utfallande: false,
+      forbokstav: false,
+      andreBoker: 'fremst'
     },
     omslag: { farge: '#1E4D3F', baksidetekst: '', bilete: '' },
     oppretta: new Date().toISOString(),
@@ -86,6 +91,7 @@ class Library {
   list() {
     const out = [];
     for (const name of fs.readdirSync(this.root)) {
+      if (name.startsWith('.')) continue;
       const f = path.join(this.root, name, 'bok.json');
       if (!fs.existsSync(f)) continue;
       try {
@@ -141,9 +147,9 @@ class Library {
     const chapters = listed.map((file) => {
       const md = fs.readFileSync(path.join(kdir, file), 'utf8');
       const p = parseChapter(md, '');
-      return { file, md, title: p.title, words: countWords(md) };
+      return { file, md, title: p.title, kind: p.kind, words: countWords(md) };
     });
-    return { id, dir, meta, chapters };
+    return { id, dir, meta, chapters, author: this.getAuthor() };
   }
 
   saveMeta(id, patch) {
@@ -165,7 +171,7 @@ class Library {
     return { words: countWords(md) };
   }
 
-  addChapter(id, { title = 'Nytt kapittel', md = '', after = null } = {}) {
+  addChapter(id, { title = 'Nytt kapittel', md = '', after = null, kind = null, first = false } = {}) {
     const meta = this.readMeta(id);
     const kdir = path.join(this.dirOf(id), 'kapittel');
     const existing = fs.existsSync(kdir) ? fs.readdirSync(kdir) : [];
@@ -176,10 +182,12 @@ class Library {
       nr++;
     } while (existing.includes(file));
     const body = md || '';
-    writeAtomic(path.join(kdir, file), `# ${title}\n\n${body.replace(/^\s+/, '')}`);
+    let content = `# ${title}\n\n${body.replace(/^\s+/, '')}`;
+    if (kind && kind !== 'kapittel') content = setFrontmatter(content, 'slag', kind);
+    writeAtomic(path.join(kdir, file), content);
     const list = meta.kapittel || [];
-    const pos = after ? list.indexOf(after) + 1 : list.length;
-    list.splice(pos > 0 ? pos : list.length, 0, file);
+    const pos = first ? 0 : after ? list.indexOf(after) + 1 : list.length;
+    list.splice(first ? 0 : pos > 0 ? pos : list.length, 0, file);
     meta.kapittel = list;
     this.writeMeta(id, meta);
     this.afterChange(id);
@@ -196,6 +204,60 @@ class Library {
     this.writeMeta(id, meta);
     this.afterChange(id);
     return list;
+  }
+
+  // Forord, vanleg kapittel eller etterord (lagra som frontmatter i Markdown-fila).
+  setChapterKind(id, file, kind) {
+    const f = path.join(this.dirOf(id), 'kapittel', path.basename(file));
+    const md = fs.readFileSync(f, 'utf8');
+    writeAtomic(f, setFrontmatter(md, 'slag', kind === 'kapittel' ? null : kind));
+    this.afterChange(id);
+    return fs.readFileSync(f, 'utf8');
+  }
+
+  // ---------- forfattaren (felles for alle bøkene) ----------
+
+  authorFile() {
+    return path.join(this.root, 'forfattar.json');
+  }
+
+  getAuthor() {
+    try {
+      return JSON.parse(fs.readFileSync(this.authorFile(), 'utf8'));
+    } catch (e) {
+      return { namn: '', boker: [] };
+    }
+  }
+
+  saveAuthor(data) {
+    const clean = {
+      namn: String((data && data.namn) || ''),
+      boker: ((data && data.boker) || [])
+        .map((b) => ({ gruppe: String(b.gruppe || '').trim(), tittel: String(b.tittel || '').trim(), om: String(b.om || '').trim(), aar: String(b.aar || '').trim() }))
+        .filter((b) => b.tittel)
+    };
+    writeAtomic(this.authorFile(), JSON.stringify(clean, null, 2));
+    return clean;
+  }
+
+  // Legg til bøker som ikkje alt står på lista.
+  mergeAuthorBooks(list) {
+    const a = this.getAuthor();
+    const have = new Set(a.boker.map((b) => b.tittel.toLowerCase()));
+    for (const b of list || []) if (b.tittel && !have.has(b.tittel.toLowerCase())) a.boker.push(b);
+    return this.saveAuthor(a);
+  }
+
+  // Ei bok blir aldri sletta: mappa blir flytta til «.papirkorg» i Bokverkstaden-mappa.
+  removeBook(id) {
+    const dir = this.dirOf(id);
+    const bin = path.join(this.root, '.papirkorg');
+    fs.mkdirSync(bin, { recursive: true });
+    let target = path.join(bin, id);
+    let k = 2;
+    while (fs.existsSync(target)) target = path.join(bin, `${id} (${k++})`);
+    fs.renameSync(dir, target);
+    return target;
   }
 
   // Sletta kapittel blir flytta til .versjonar/sletta, aldri borte for godt.

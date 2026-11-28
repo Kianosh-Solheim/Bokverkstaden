@@ -7,6 +7,49 @@ const { Marked } = require('marked');
 
 const FN_DEF = /^\[\^([^\]\s]+)\]:[ \t]?(.*)$/;
 
+// ---------- frontmatter (YAML-hovud, som i Obsidian) ----------
+// ---
+// slag: forord      (kapittel | forord | etterord)
+// ---
+function parseFrontmatter(md) {
+  const text = String(md || '').replace(/\r\n?/g, '\n');
+  const m = /^---\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(text);
+  if (!m) return { data: {}, raw: '', body: text };
+  const data = {};
+  for (const line of m[1].split('\n')) {
+    const kv = /^([A-Za-zÆØÅæøå_][\wÆØÅæøå-]*):\s*(.*)$/.exec(line);
+    if (kv) data[kv[1].toLowerCase()] = kv[2].replace(/^["']|["']$/g, '').trim();
+  }
+  return { data, raw: m[1], body: text.slice(m[0].length) };
+}
+
+// Set eller endre éin nøkkel i frontmatter og behald resten.
+function setFrontmatter(md, key, value) {
+  const fm = parseFrontmatter(md);
+  let lines = fm.raw ? fm.raw.split('\n') : [];
+  const re = new RegExp('^' + key + ':', 'i');
+  lines = lines.filter((l) => !re.test(l));
+  if (value != null && value !== '') lines.push(`${key}: ${value}`);
+  const body = fm.body.replace(/^\n+/, '');
+  return lines.length ? `---\n${lines.join('\n')}\n---\n\n${body}` : body;
+}
+
+const KINDS = ['kapittel', 'forord', 'etterord'];
+function chapterKind(data) {
+  const v = String((data && (data.slag || data.type)) || '').toLowerCase();
+  if (/^(forord|prolog|preface|foreword|innleiing|innledning|prologue)/.test(v)) return 'forord';
+  if (/^(etterord|epilog|afterword|epilogue|takk)/.test(v)) return 'etterord';
+  return 'kapittel';
+}
+
+// «Kapittel 2 – Morgonen» → «Morgonen». Tom streng om det ikkje står noko etter nummeret.
+const CH_PREFIX = /^\s*(?:kapittel|kapitel|kap\.?|chapter)\s+(\d+|[ivxlcdm]+)\b\s*(?:[–—:.\-]\s*)?/i;
+function cleanTitle(title) {
+  const t = String(title || '');
+  if (!CH_PREFIX.test(t)) return { title: t, stripped: false };
+  return { title: t.replace(CH_PREFIX, '').trim(), stripped: true };
+}
+
 function makeMarked() {
   const m = new Marked({ gfm: true, breaks: false });
   m.use({
@@ -128,12 +171,13 @@ function blocksFromTokens(tokens, out, ctx) {
 
 // Hovudfunksjon: kapittel-Markdown → { title, blocks, footnotes }
 function parseChapter(md, fallbackTitle = '') {
-  const { body, defs } = splitFootnotes(md || '');
+  const fm = parseFrontmatter(md || '');
+  const { body, defs } = splitFootnotes(fm.body);
   const ctx = { title: null };
   const blocks = blocksFromTokens(marked.lexer(body), [], ctx);
   const footnotes = {};
   for (const [id, text] of Object.entries(defs)) footnotes[id] = inlineOf(text);
-  return { title: ctx.title != null ? ctx.title : fallbackTitle, blocks, footnotes };
+  return { title: ctx.title != null ? ctx.title : fallbackTitle, blocks, footnotes, kind: chapterKind(fm.data), frontmatter: fm.data };
 }
 
 function plainText(tokens) {
@@ -212,4 +256,4 @@ function inlineHtml(tokens, ctx) {
   return s;
 }
 
-module.exports = { parseChapter, plainText, blockPlain, countWords, inlineHtml, escHtml, splitFootnotes };
+module.exports = { parseFrontmatter, setFrontmatter, chapterKind, cleanTitle, KINDS, parseChapter, plainText, blockPlain, countWords, inlineHtml, escHtml, splitFootnotes };

@@ -68,7 +68,7 @@ export function toast(msg, err = false) {
 }
 
 // Dialog. content kan vere ein node eller ein funksjon (close) => node.
-export function modal({ title, content, actions = [], onClose }) {
+export function modal({ title, content, actions = [], onClose, wide = false }) {
   const root = document.getElementById('modal-root');
   const prevFocus = document.activeElement;
   const veil = h('div', { class: 'veil' });
@@ -85,7 +85,7 @@ export function modal({ title, content, actions = [], onClose }) {
   const body = typeof content === 'function' ? content(close) : content;
   const dlg = h(
     'div',
-    { class: 'dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+    { class: 'dialog' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
     h('h1', {}, title),
     body,
     actions.length
