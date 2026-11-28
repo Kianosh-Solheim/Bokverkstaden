@@ -42,7 +42,11 @@ function unescapeMd(l) {
 }
 
 function isChapterLine(line) {
-  const t = unescapeMd(line.replace(/^#+\s*/, ''));
+  const t = unescapeMd(line.replace(/^#+\s*/, ''))
+    .replace(/\*\*|__|[*_]/g, '')
+    .replace(/[\u00a0\u2007\u202f\t]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   return t.length <= 140 && CHAPTER_LINE.test(t);
 }
 
@@ -72,7 +76,11 @@ function splitChapters(md, fallbackTitle) {
     const prevOk = !prev.trim() || HARD.test(prev);
     const next = i + 1 < body.length ? body[i + 1] : '';
     const nextOk = !next.trim() || HARD.test(l);
-    if (!/^#/.test(core) && prevOk && nextOk && isChapterLine(core)) {
+    if (/^#{1,6}\s/.test(core) && isChapterLine(core)) {
+      // Overskrift på kva nivå som helst (Overskrift 1, 2 …) med «Kapittel N»
+      if (prev.trim()) lines2[lines2.length - 1] = prev.replace(HARD, '');
+      lines2.push('', '# ' + core.replace(/^#+\s*/, ''), '');
+    } else if (!/^#/.test(core) && prevOk && nextOk && isChapterLine(core)) {
       if (prev.trim()) lines2[lines2.length - 1] = prev.replace(HARD, '');
       lines2.push('', core, '');
     } else lines2.push(l);
@@ -81,12 +89,12 @@ function splitChapters(md, fallbackTitle) {
   const chapters = [];
   let cur = null;
   lines2.forEach((l, i) => {
-    const m = re ? re.exec(l) : null;
+    const m = (re ? re.exec(l) : null) || (/^# (.+)$/.test(l) && isChapterLine(l) ? /^# (.+)$/.exec(l) : null);
     const standalone = (i === 0 || !lines2[i - 1].trim()) && (i === lines2.length - 1 || !lines2[i + 1].trim());
     const plain = !m && standalone && !/^#/.test(l) && isChapterLine(l);
     if (m || plain) {
       const raw = m ? m[1] : l;
-      cur = { title: unescapeMd(raw).replace(/[*_]/g, '').trim(), lines: [], marked: isChapterLine(raw) };
+      cur = { title: unescapeMd(raw).replace(/[*_]/g, '').replace(/[\u00a0\t]/g, ' ').replace(/\s+/g, ' ').trim(), lines: [], marked: isChapterLine(raw) };
       chapters.push(cur);
     } else {
       if (!cur) {

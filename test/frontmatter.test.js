@@ -80,3 +80,17 @@ test('kapitteloverskrift med linjeskift (Shift+Enter) og feil i nummera', async 
   assert.ok(r.warnings.some((w) => /Kapittel 3 manglar/.test(w)));
   assert.ok(r.warnings.some((w) => /ser like ut/.test(w)));
 });
+
+test('kapitteloverskrifter i ulike former blir funne', () => {
+  const { splitChapters } = require('../src/core/importer');
+  const md = [
+    '# Kapittel 1 – Ein', '', 'Tekst ein.', '',
+    '## Kapittel 2 – To', '', 'Tekst to.', '',
+    '**Kapittel 3** – Tre', '', 'Tekst tre.', '',
+    'Kapittel 4 – Fire', '', 'Tekst fire.', '',
+    'Siste linje.  ', '**Kapittel 5 – Fem**  ', 'Tekst fem.', '',
+    '### Kapittel 6 - Seks', 'Tekst seks.'
+  ].join('\n');
+  const r = splitChapters(md, 'x');
+  assert.deepEqual(r.map((c) => c.title), ['Kapittel 1 – Ein', 'Kapittel 2 – To', 'Kapittel 3 – Tre', 'Kapittel 4 – Fire', 'Kapittel 5 – Fem', 'Kapittel 6 - Seks']);
+});
