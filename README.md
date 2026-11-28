@@ -57,12 +57,12 @@ Etter det oppdaterer appen seg sjølv.
 ```bash
 # 1. Endre koden, og skriv kva som er nytt (på nynorsk, det er dette faren ser):
 $EDITOR RELEASE_NOTES.md
-# 2. Auk versjonen, commit og tag:
-npm version patch          # 1.0.0 → 1.0.1 (lagar commit og tag v1.0.1)
-git push && git push --tags
+# 2. Auk versjonen og push til main:
+npm version patch --no-git-tag-version   # 1.0.0 → 1.0.1
+git commit -am "Versjon 1.0.1" && git push
 ```
 
-GitHub Actions (`.github/workflows/release.yml`) testar motoren, byggjer appen på ein Mac, signerer han lokalt (ad hoc), og legg ut zip og dmg som ein ny versjon.
+Når versjonen i `package.json` endrar seg på `main`, lagar GitHub Actions (`.github/workflows/release.yml`) taggen og versjonen sjølv. Workflowen testar motoren, byggjer appen på ein Mac, signerer han lokalt (ad hoc), og legg ut zip og dmg som ein ny versjon.
 
 ## Utvikling
 

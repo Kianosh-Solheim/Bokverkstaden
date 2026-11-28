@@ -1,9 +1,13 @@
-# Byggjer Mac-appen og legg ho ut som ny versjon når ein tag som v1.2.3 blir pusha.
+# Byggjer Mac-appen og legg ho ut som ny versjon.
+# Køyrer når versjonen i package.json blir endra på main (eller ein tag v1.2.3 blir pusha).
+# Finst versjonen frå før på GitHub, skjer ingenting.
 # Appen hos brukaren ser då «Ein ny versjon er klar» og kan oppdatere seg sjølv.
 name: Lag ny versjon
 
 on:
   push:
+    branches: [main]
+    paths: ['package.json', '.github/workflows/release.yml']
     tags: ['v*']
   workflow_dispatch:
 
@@ -16,32 +20,43 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Finn versjonen
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="v$(node -p "require('./package.json').version")"
+          echo "tag=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "$V" >/dev/null 2>&1; then
+            echo "Versjon $V finst alt."; echo "ny=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ny=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/setup-node@v4
+        if: steps.ver.outputs.ny == 'true'
         with:
           node-version: 22
           cache: npm
 
       - name: Installer
+        if: steps.ver.outputs.ny == 'true'
         run: npm ci
 
-      - name: Sjekk at versjonen i package.json passar med taggen
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          PKG="v$(node -p "require('./package.json').version")"
-          if [ "$PKG" != "${GITHUB_REF_NAME}" ]; then
-            echo "package.json seier $PKG, men taggen er ${GITHUB_REF_NAME}"; exit 1
-          fi
-
       - name: Hent Typst for Mac (Apple-brikke)
+        if: steps.ver.outputs.ny == 'true'
         run: bash scripts/fetch-typst.sh aarch64-apple-darwin
 
       - name: Test motoren
+        if: steps.ver.outputs.ny == 'true'
         run: npm test
 
       - name: Bygg appen
+        if: steps.ver.outputs.ny == 'true'
         run: npm run dist:mac
 
       - name: Signer lokalt (ad hoc, utan Apple-konto)
+        if: steps.ver.outputs.ny == 'true'
         run: |
           APP="dist/mac-arm64/Bokverkstaden.app"
           codesign --force --sign - "$APP/Contents/Resources/typst/typst"
@@ -49,6 +64,7 @@ jobs:
           codesign --verify --deep --strict "$APP"
 
       - name: Pakk zip og dmg
+        if: steps.ver.outputs.ny == 'true'
         run: |
           APP="dist/mac-arm64/Bokverkstaden.app"
           mkdir -p ut
@@ -57,17 +73,12 @@ jobs:
           hdiutil create -volname Bokverkstaden -srcfolder dmg -ov -format UDZO ut/Bokverkstaden.dmg
 
       - name: Legg ut versjonen på GitHub
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.ver.outputs.ny == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" ut/Bokverkstaden-arm64-mac.zip ut/Bokverkstaden.dmg \
-            --title "Bokverkstaden ${GITHUB_REF_NAME#v}" \
+          gh release create "$TAG" ut/Bokverkstaden-arm64-mac.zip ut/Bokverkstaden.dmg \
+            --target "$GITHUB_SHA" \
+            --title "Bokverkstaden ${TAG#v}" \
             --notes-file RELEASE_NOTES.md
-
-      - name: Ta vare på filene (manuell køyring)
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: Bokverkstaden
-          path: ut/
