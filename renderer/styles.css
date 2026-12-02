@@ -60,7 +60,7 @@ h1, h2, h3 { margin: 0; }
 .step .nr { width: 34px; height: 34px; border-radius: 17px; background: #E4E9E6; color: var(--cloth); font-weight: 700; font-size: 18px; display: flex; align-items: center; justify-content: center; }
 .step.on { background: var(--cloth); color: #fff; font-weight: 700; }
 .step.on .nr { background: #fff; }
-.savestate { flex: 1 1 180px; display: flex; justify-content: flex-end; align-items: center; gap: 8px; color: var(--cloth); font-size: 18px; }
+.savestate { flex: 0 1 auto; display: flex; justify-content: flex-end; align-items: center; gap: 8px; color: var(--cloth); font-size: 18px; }
 .savestate.busy { color: var(--muted); }
 
 /* ---------- bibliotek ---------- */
@@ -239,3 +239,10 @@ input.chap-title:hover, input.chap-title:focus { border-bottom-color: var(--line
 .retting .spread .pg img { height: min(56vh, 620px); }
 .retting .side.drawer { flex: 1 1 420px; max-width: 480px; }
 .drawer-text input.chap-title { font-size: 26px; }
+
+/* ---------- storleik på skjermen ---------- */
+.topright { flex: 1 1 260px; display: flex; justify-content: flex-end; align-items: center; gap: 18px; }
+.zoom { display: inline-flex; align-items: center; gap: 6px; }
+.zoom .btn { width: 44px; min-height: 44px; padding: 0; font-size: 24px; }
+.zoom-v { min-width: 56px; text-align: center; font-weight: 700; font-size: 18px; }
+.zoom-l { color: var(--muted); font-size: 17px; margin-right: 2px; }

@@ -161,9 +161,35 @@ function topbar() {
         )
       )
     ),
-    save
+    h('div', { class: 'topright' }, save, zoomControl())
   );
 }
+
+// ---------- storleik på skjermen ----------
+
+function zoomControl() {
+  const val = h('span', { class: 'zoom-v' }, `${Math.round((state.zoom || 0.85) * 100)} %`);
+  const step = async (d) => {
+    try {
+      state.zoom = await api.zoomStep(d);
+    } catch (e) {
+      /* */
+    }
+  };
+  return h(
+    'div',
+    { class: 'zoom', role: 'group', 'aria-label': 'Storleik på skjermen' },
+    h('span', { class: 'zoom-l' }, 'Storleik'),
+    h('button', { class: 'btn quiet', 'aria-label': 'Mindre på skjermen', title: 'Mindre (⌘ −)', onClick: () => step(-1) }, '−'),
+    val,
+    h('button', { class: 'btn quiet', 'aria-label': 'Større på skjermen', title: 'Større (⌘ +)', onClick: () => step(1) }, '+')
+  );
+}
+
+api.on('zoom:changed', (z) => {
+  state.zoom = z;
+  document.querySelectorAll('.zoom-v').forEach((el) => (el.textContent = `${Math.round(z * 100)} %`));
+});
 
 // ---------- bibliotek ----------
 
@@ -204,6 +230,7 @@ function renderLibrary() {
         'div',
         { style: { display: 'flex', alignItems: 'center', gap: '18px' } },
         h('span', { class: 'muted', style: { fontSize: '18px' } }, state.version ? `Versjon ${state.version}` : ''),
+        zoomControl(),
         h('button', { class: 'btn', onClick: showHelp }, icon('help'), 'Hjelp')
       )
     ),
@@ -521,6 +548,8 @@ function showHelp() {
       { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
       h('p', { style: { margin: 0 } }, 'Ei bok blir laga i fire steg: ', h('b', {}, 'Skriv'), ', ', h('b', {}, 'Utforming'), ', ', h('b', {}, 'Omslag'), ' og ', h('b', {}, 'Lag bok'), '. Alt blir lagra av seg sjølv medan du skriv.'),
       h('p', { style: { margin: 0 } }, 'Stavefeil blir strekte under med raudt. Klikk på ordet for å sjå forslag, eller høgreklikk.'),
+      h('p', { style: { margin: 0 } }, 'Er alt for stort eller for lite på skjermen? Bruk «Storleik» øvst, eller trykk ⌘ og − eller ⌘ og +.'),
+      zoomControl(),
       h('p', { class: 'muted', style: { margin: 0 } }, `Bokverkstaden versjon ${state.version}`)
     ),
     actions: [
@@ -1818,6 +1847,7 @@ api.on('ui:checkUpdate', () => checkUpdate(true));
 (async function start() {
   try {
     state.version = await api.version();
+    state.zoom = await api.zoom();
   } catch (e) {
     /* */
   }

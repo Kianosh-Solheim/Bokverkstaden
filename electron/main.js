@@ -24,6 +24,43 @@ const mirrorRoot = fs.existsSync(ICLOUD) ? path.join(ICLOUD, 'Bokverkstaden (try
 
 let lib;
 let builder;
+
+// Innstillingar som skal hugsast (t.d. kor stort alt er på skjermen).
+const ZOOMS = [0.7, 0.75, 0.8, 0.85, 0.9, 1, 1.1, 1.2, 1.3];
+const DEFAULT_ZOOM = 0.85;
+function settingsFile() {
+  return path.join(app.getPath('userData'), 'innstillingar.json');
+}
+function readSettings() {
+  try {
+    return JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
+  } catch (e) {
+    return {};
+  }
+}
+function writeSettings(patch) {
+  const s = { ...readSettings(), ...patch };
+  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+  fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 2));
+  return s;
+}
+function currentZoom() {
+  const z = Number(readSettings().zoom);
+  return ZOOMS.includes(z) ? z : DEFAULT_ZOOM;
+}
+function setZoom(z) {
+  const v = ZOOMS.reduce((a, b) => (Math.abs(b - z) < Math.abs(a - z) ? b : a), DEFAULT_ZOOM);
+  writeSettings({ zoom: v });
+  if (win && !win.isDestroyed()) {
+    win.webContents.setZoomFactor(v);
+    win.webContents.send('zoom:changed', v);
+  }
+  return v;
+}
+function stepZoom(d) {
+  const i = ZOOMS.indexOf(currentZoom());
+  return setZoom(ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, i + d))]);
+}
 let win;
 let quitting = false;
 const touched = new Set();
@@ -81,6 +118,9 @@ function createWindow() {
   });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.once('ready-to-show', () => win.show());
+  win.webContents.on('did-finish-load', () => win.webContents.setZoomFactor(currentZoom()));
+  // Hindre at kniping på styreflata endrar storleiken utan at det blir hugsa.
+  win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {});
 
   // Stavekontroll: høgreklikk viser forslag.
   win.webContents.on('context-menu', (ev, params) => {
@@ -162,9 +202,10 @@ function buildMenu() {
     {
       label: 'Vis',
       submenu: [
-        { label: 'Større', role: 'zoomIn', accelerator: 'Cmd+Plus' },
-        { label: 'Mindre', role: 'zoomOut' },
-        { label: 'Vanleg storleik', role: 'resetZoom' },
+        { label: 'Større', accelerator: 'CmdOrCtrl+Plus', click: () => stepZoom(1) },
+        { label: 'Større', accelerator: 'CmdOrCtrl+=', visible: false, acceleratorWorksWhenHidden: true, click: () => stepZoom(1) },
+        { label: 'Mindre', accelerator: 'CmdOrCtrl+-', click: () => stepZoom(-1) },
+        { label: 'Vanleg storleik', accelerator: 'CmdOrCtrl+0', click: () => setZoom(DEFAULT_ZOOM) },
         ...(app.isPackaged ? [] : [{ type: 'separator' }, { role: 'toggleDevTools' }, { role: 'reload' }])
       ]
     }
@@ -174,6 +215,8 @@ function buildMenu() {
 
 function registerIpc() {
   handle('app:version', () => app.getVersion());
+  handle('zoom:get', () => currentZoom());
+  handle('zoom:step', (d) => stepZoom(d));
   handle('lib:list', () => lib.list());
   handle('lib:create', (data) => {
     const id = lib.create(data);

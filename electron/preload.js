@@ -15,6 +15,8 @@ function on(channel, fn) {
 
 contextBridge.exposeInMainWorld('bok', {
   version: () => call('app:version'),
+  zoom: () => call('zoom:get'),
+  zoomStep: (d) => call('zoom:step', d),
   list: () => call('lib:list'),
   create: (data) => call('lib:create', data),
   load: (id) => call('lib:load', id),
@@ -44,7 +46,7 @@ contextBridge.exposeInMainWorld('bok', {
   checkUpdate: () => call('update:check'),
   installUpdate: (info) => call('update:install', info),
   on: (channel, fn) => {
-    const allowed = ['app:flush', 'build:step', 'update:available', 'update:progress', 'ui:checkUpdate'];
+    const allowed = ['zoom:changed', 'app:flush', 'build:step', 'update:available', 'update:progress', 'ui:checkUpdate'];
     if (!allowed.includes(channel)) throw new Error('Ukjend kanal');
     return on(channel, fn);
   },
