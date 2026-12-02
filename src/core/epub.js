@@ -263,7 +263,7 @@ ${meta.forlag ? `<p class="forfattar" style="font-size:0.9em;margin-top:2em">${e
       parts.push('</section>');
     }
 
-    zip.file('OEBPS/' + file, xhtml(lang, c.title, `<section epub:type="chapter" role="doc-chapter"${dikt ? ' class="dikt"' : ''}>\n${parts.join('\n')}\n</section>`));
+    zip.file('OEBPS/' + file, xhtml(lang, c.title, `<section epub:type="${c.kind === 'forord' ? 'preface' : c.kind === 'etterord' ? 'afterword' : 'chapter'}" role="doc-${c.kind === 'forord' ? 'preface' : c.kind === 'etterord' ? 'afterword' : 'chapter'}"${dikt ? ' class="dikt"' : ''}>\n${parts.join('\n')}\n</section>`));
     manifest.push({ id: 'kap-' + (ci + 1), href: file, type: 'application/xhtml+xml' });
     spine.push('kap-' + (ci + 1));
   });

@@ -226,7 +226,7 @@ function renderLibrary() {
           'div',
           { class: 'actions' },
           h('button', { class: 'btn primary big', onClick: newBook }, icon('plus', 26, 'currentColor', 2.4), 'Ny bok'),
-          h('button', { class: 'btn big', onClick: () => importInto(null) }, icon('file', 26), 'Hent inn ei Word- eller Markdown-fil')
+          h('button', { class: 'btn big', onClick: () => importInto(null) }, icon('file', 26), 'Hent inn ei fil (Word, Markdown eller e-bok)')
         )
       ),
       h(
@@ -776,7 +776,22 @@ function renderWrite() {
     tools.quote.classList.toggle('on', editor.isActive('blockquote'));
   }
   updateCount();
-  if (!body.trim()) editor.commands.focus('end');
+  if (state.focusBlock != null) {
+    const el = editor.view.dom.children[state.focusBlock];
+    state.focusBlock = null;
+    if (el) {
+      setTimeout(() => {
+        el.scrollIntoView({ block: 'center' });
+        el.classList.add('treff');
+        setTimeout(() => el.classList.remove('treff'), 2500);
+        try {
+          editor.chain().focus().setTextSelection(editor.view.posAtDOM(el, 0)).run();
+        } catch (e) {
+          /* */
+        }
+      }, 50);
+    }
+  } else if (!body.trim()) editor.commands.focus('end');
 }
 
 // Nummeret kapitlet får i boka (forord og etterord tel ikkje med).
@@ -1087,7 +1102,8 @@ function renderLayout() {
   const refresh = debounce(() => loadSpread(), 500);
   const setU = async (patch) => {
     await saveMeta({ utforming: patch });
-    refresh();
+    if ((state.layoutMode || 'trykk') === 'trykk') refresh();
+    else if ('forbokstav' in patch || 'kapittelnummer' in patch) go('utforming');
   };
   let guides = true;
 
@@ -1213,9 +1229,94 @@ function renderLayout() {
     h('span', { class: 'muted' }, 'Margen inn mot ryggen er breiare, så teksten ikkje forsvinn i bindet.')
   );
 
-  app.append(h('div', { class: 'work' }, side, h('section', { class: 'main', style: { alignItems: 'center' } }, spreadBox, h('div', { class: 'pager' }, prev, label, next), legend)));
+  // Retting: eit panel som tek plassen til innstillingane.
+  const drawer = h('aside', { class: 'side drawer hidden', 'aria-label': 'Rett teksten' });
+  let drawerEd = null;
+  async function closeDrawer() {
+    await flush();
+    if (drawerEd) drawerEd.destroy();
+    drawerEd = null;
+    editor = null;
+    drawer.classList.add('hidden');
+    side.classList.remove('hidden');
+    if (drawer.parentElement) drawer.parentElement.classList.remove('retting');
+  }
+  async function openDrawer(ci, bi) {
+    if (drawerEd && drawerEd.ci === ci) return drawerEd.focusBlock(bi);
+    await closeDrawer();
+    clear(drawer);
+    const host = h('div', { class: 'drawer-text' });
+    drawer.append(
+      h(
+        'div',
+        { class: 'drawer-head' },
+        h('h2', {}, 'Rett teksten'),
+        h('button', { class: 'btn quiet', onClick: closeDrawer }, 'Lukk')
+      ),
+      h('p', { class: 'muted', style: { margin: 0, fontSize: '18px' } }, 'Det du skriv her, blir lagra i boka med ein gong, og sidene blir sette opp på nytt.'),
+      h(
+        'div',
+        { class: 'actions' },
+        h('button', { class: 'btn quiet', onClick: () => drawerEd && drawerEd.editor.chain().focus().toggleBold().run() }, h('b', {}, 'F'), 'Feit'),
+        h('button', { class: 'btn quiet', onClick: () => drawerEd && drawerEd.editor.chain().focus().toggleItalic().run() }, h('i', {}, 'K'), 'Kursiv'),
+        h('button', { class: 'btn quiet', onClick: () => drawerEd && drawerEd.editor.chain().focus().undo().run() }, icon('undo', 20), 'Angre'),
+        h(
+          'button',
+          {
+            class: 'btn quiet',
+            onClick: async () => {
+              await flush();
+              state.chapter = ci;
+              state.focusBlock = drawerEd ? drawerEd.currentBlock() : bi;
+              go('skriv');
+            }
+          },
+          'Opne i Skriv'
+        )
+      ),
+      host
+    );
+    side.classList.add('hidden');
+    drawer.classList.remove('hidden');
+    if (drawer.parentElement) drawer.parentElement.classList.add('retting');
+    drawerEd = mountChapterEditor({ host, ci, onSaved: () => refreshSoon() });
+    drawerEd.focusBlock(bi);
+  }
+  const refreshSoon = debounce(() => loadSpread(true), 1500);
+
+  // Faner: trykt bok eller e-bok.
+  const mode = state.layoutMode || 'trykk';
+  const tab = (id, text) =>
+    h(
+      'button',
+      {
+        class: 'step' + (mode === id ? ' on' : ''),
+        'aria-pressed': mode === id ? 'true' : 'false',
+        onClick: async () => {
+          if (state.layoutMode === id) return;
+          await flush();
+          state.layoutMode = id;
+          go('utforming');
+        }
+      },
+      text
+    );
+  const tabs = h(
+    'div',
+    { class: 'tabs' },
+    h('div', { class: 'steps' }, tab('trykk', 'Trykt bok'), tab('ebok', 'E-bok')),
+    h('span', { class: 'muted', style: { fontSize: '18px' } }, mode === 'trykk' ? 'Klikk i teksten på ei side for å rette han.' : 'Slik ser boka ut på eit lesebrett. Du kan skrive rett i teksten.')
+  );
+
+  if (mode === 'ebok') {
+    app.append(h('div', { class: 'work' }, side, h('section', { class: 'main', style: { alignItems: 'center' } }, tabs, renderEreader())));
+    return;
+  }
+
+  app.append(h('div', { class: 'work' }, side, drawer, h('section', { class: 'main', style: { alignItems: 'center' } }, tabs, spreadBox, h('div', { class: 'pager' }, prev, label, next), legend)));
 
   let total = meta.sisteSidetal || 0;
+  let marks = [];
   // Oppslag 0 = side 1 åleine (høgreside). Oppslag k = side 2k og 2k+1.
   function pagesOf(k) {
     return k === 0 ? [null, 1] : [2 * k, 2 * k + 1];
@@ -1226,16 +1327,31 @@ function renderLayout() {
     loadSpread();
   }
 
+  // Finn avsnittet som står der det vart klikka.
+  function clickPage(p, ev, g) {
+    const img = ev.currentTarget.querySelector('img');
+    const rect = img.getBoundingClientRect();
+    const yPt = ((ev.clientY - rect.top) / rect.height) * g.pageH * 72;
+    let hit = null;
+    for (const m of marks) if (m.p < p || (m.p === p && m.y <= yPt + 6)) hit = m;
+    if (!hit || hit.chapter == null) {
+      toast('Desse sidene blir laga av Bokverkstaden. Tittel, ISBN og liknande endrar du under «Om boka».');
+      return;
+    }
+    openDrawer(hit.chapter, hit.block);
+  }
+
   let seq = 0;
-  async function loadSpread() {
+  async function loadSpread(quiet = false) {
     const my = ++seq;
     const [a, b] = pagesOf(state.spread);
-    const veil = h('div', { class: 'busy-veil' }, h('span', { class: 'spinner' }), 'Set opp sidene …');
+    const veil = h('div', { class: 'busy-veil' + (quiet ? ' quiet' : '') }, h('span', { class: 'spinner' }), quiet ? 'Oppdaterer sidene …' : 'Set opp sidene …');
     spreadBox.append(veil);
     try {
       const r = await api.preview(state.book.id, a || b, b);
       if (my !== seq) return;
       total = r.pages;
+      marks = (r.marks || []).sort((x, y) => x.i - y.i);
       const maxK = Math.floor(total / 2);
       if (state.spread > maxK) {
         state.spread = maxK;
@@ -1245,7 +1361,7 @@ function renderLayout() {
       const pageEl = (p) => {
         if (!p || p > total) return h('div', { class: 'pg blank' });
         const img = r.images.find((x) => x.page === p);
-        const el = h('div', { class: 'pg' }, h('img', { src: img && img.src, alt: `Side ${p}` }));
+        const el = h('button', { class: 'pg', title: 'Klikk for å rette teksten her', 'aria-label': `Side ${p}. Klikk for å rette teksten.`, onClick: (ev) => clickPage(p, ev, g) }, h('img', { src: img && img.src, alt: '' }));
         // Tekstflata: speglvendt for venstre- og høgresider.
         const left = p % 2 === 0;
         const W = g.pageW;
@@ -1254,19 +1370,20 @@ function renderLayout() {
         const outer = g.margins.outside + g.bleed;
         const top = g.margins.top + g.bleed;
         const bottom = g.margins.bottom + g.bleed;
-        const box = h('div', {
-          class: 'guide text' + (guides ? '' : ' hidden'),
-          style: {
-            left: `${((left ? outer : inner) / W) * 100}%`,
-            right: `${((left ? inner : outer) / W) * 100}%`,
-            top: `${(top / H) * 100}%`,
-            bottom: `${(bottom / H) * 100}%`
-          }
-        });
-        el.append(box);
+        el.append(
+          h('span', {
+            class: 'guide text' + (guides ? '' : ' hidden'),
+            style: {
+              left: `${((left ? outer : inner) / W) * 100}%`,
+              right: `${((left ? inner : outer) / W) * 100}%`,
+              top: `${(top / H) * 100}%`,
+              bottom: `${(bottom / H) * 100}%`
+            }
+          })
+        );
         if (g.bleed) {
           el.append(
-            h('div', {
+            h('span', {
               class: 'guide trim' + (guides ? '' : ' hidden'),
               style: { left: left ? `${(g.bleed / W) * 100}%` : '0', right: left ? '0' : `${(g.bleed / W) * 100}%`, top: `${(g.bleed / H) * 100}%`, bottom: `${(g.bleed / H) * 100}%` }
             })
@@ -1287,6 +1404,130 @@ function renderLayout() {
     }
   }
   loadSpread();
+}
+
+// E-boka: kapitlet som på eit lesebrett, der ein kan skrive rett i teksten.
+function renderEreader() {
+  const book = state.book;
+  if (!book.chapters.length) return h('div', { class: 'panel empty' }, 'Boka har ingen kapittel enno.');
+  state.ebokChapter = Math.min(state.ebokChapter || 0, book.chapters.length - 1);
+  const ci = state.ebokChapter;
+  const screen = h('div', { class: 'ereader-screen' + (book.meta.utforming.forbokstav ? ' med-forbokstav' : '') });
+  const wrap = h('div', { class: 'ereader' }, screen);
+  const sel = h(
+    'select',
+    {
+      'aria-label': 'Kapittel',
+      onChange: async (e) => {
+        await flush();
+        state.ebokChapter = Number(e.target.value);
+        go('utforming');
+      }
+    },
+    book.chapters.map((c, i) => h('option', { value: String(i), selected: i === ci }, labelFor(i) + ': ' + (c.title || 'Utan tittel')))
+  );
+  const step = async (d) => {
+    await flush();
+    state.ebokChapter = Math.max(0, Math.min(book.chapters.length - 1, ci + d));
+    go('utforming');
+  };
+  const nav = h(
+    'div',
+    { class: 'pager' },
+    h('button', { class: 'btn', disabled: ci === 0, onClick: () => step(-1) }, icon('back', 24, 'currentColor', 2.2), 'Førre kapittel'),
+    sel,
+    h('button', { class: 'btn', disabled: ci >= book.chapters.length - 1, onClick: () => step(1) }, 'Neste kapittel', icon('next', 24, 'currentColor', 2.2))
+  );
+  const box = h('div', { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '18px', width: '100%' } }, nav, wrap);
+  setTimeout(() => {
+    const k = book.chapters[ci].kind || 'kapittel';
+    if (k === 'kapittel' && book.meta.utforming.kapittelnummer !== false) screen.prepend(h('div', { class: 'ereader-nr' }, `kapittel ${chapterNumber(ci)}`));
+    const ed = mountChapterEditor({ host: screen, ci });
+    if (state.focusBlock != null) {
+      ed.focusBlock(state.focusBlock);
+      state.focusBlock = null;
+    }
+  }, 0);
+  return box;
+}
+
+function labelFor(i) {
+  const k = state.book.chapters[i].kind || 'kapittel';
+  return k === 'forord' ? 'Forord' : k === 'etterord' ? 'Etterord' : `Kapittel ${chapterNumber(i)}`;
+}
+
+// Eit skrivefelt for eitt kapittel, brukt i retting frå sidevisinga og i e-boka.
+function mountChapterEditor({ host, ci, onSaved }) {
+  const book = state.book;
+  const ch = book.chapters[ci];
+  const fm = parseFrontmatter(ch.md);
+  const fmBlock = fm.raw ? `---\n${fm.raw}\n---\n\n` : '';
+  const { title, body } = splitTitle(fm.body);
+  const titleInput = h('input', { type: 'text', class: 'chap-title', value: title, 'aria-label': 'Tittel på kapitlet', spellcheck: 'true' });
+  const edEl = h('div');
+  host.append(titleInput, edEl);
+  const file = ch.file;
+  let ed;
+  const doSave = async () => {
+    const md = `${fmBlock}# ${titleInput.value.trim() || 'Utan tittel'}\n\n${htmlToMd(ed.getHTML(), imgPrefix())}`;
+    setSaving(true);
+    try {
+      await api.saveChapter(book.id, file, md);
+      const c = book.chapters.find((x) => x.file === file);
+      if (c) {
+        c.md = md;
+        c.title = titleInput.value.trim();
+      }
+      if (onSaved) onSaved();
+    } catch (e) {
+      toast('Kunne ikkje lagre: ' + e.message, true);
+    }
+    setSaving(false);
+  };
+  const saveSoon = debounce(doSave, 900);
+  const markDirty = () => {
+    pendingSave = () => saveSoon.flush();
+    saveSoon();
+  };
+  ed = createEditor({
+    element: edEl,
+    html: mdToHtml(body, imgPrefix()),
+    lang: book.meta.spraak,
+    onUpdate: markDirty,
+    onSelection: () => {},
+    onFootnoteClick: (text, done) => editFootnote(text, done),
+    onImageClick: (alt, done) => editImage(alt, done)
+  });
+  editor = ed;
+  titleInput.addEventListener('input', markDirty);
+  return {
+    ci,
+    editor: ed,
+    focusBlock(bi) {
+      if (bi == null || bi < 0) {
+        titleInput.focus();
+        titleInput.scrollIntoView({ block: 'center' });
+        return;
+      }
+      const el = ed.view.dom.children[bi];
+      if (!el) return;
+      el.scrollIntoView({ block: 'center' });
+      el.classList.add('treff');
+      setTimeout(() => el.classList.remove('treff'), 2500);
+      try {
+        ed.chain().focus().setTextSelection(ed.view.posAtDOM(el, 0)).run();
+      } catch (e) {
+        ed.commands.focus();
+      }
+    },
+    currentBlock() {
+      const $f = ed.state.selection.$from;
+      return $f.depth > 0 ? $f.index(0) : 0;
+    },
+    destroy() {
+      ed.destroy();
+    }
+  };
 }
 
 // ---------- omslag ----------

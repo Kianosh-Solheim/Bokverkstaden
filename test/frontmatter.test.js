@@ -94,3 +94,35 @@ test('kapitteloverskrifter i ulike former blir funne', () => {
   const r = splitChapters(md, 'x');
   assert.deepEqual(r.map((c) => c.title), ['Kapittel 1 – Ein', 'Kapittel 2 – To', 'Kapittel 3 – Tre', 'Kapittel 4 – Fire', 'Kapittel 5 – Fem', 'Kapittel 6 - Seks']);
 });
+
+test('e-bok (EPUB) kan hentast inn att og blir like', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bv-epub-'));
+  const lib = new Library(path.join(tmp, 'Bokverkstaden'));
+  const id = lib.create({ tittel: 'Rundtur', forfattar: 'Kari Nordmann' });
+  lib.saveMeta(id, { isbn: '9788200000001', utforming: { forbokstav: true } });
+  lib.mergeAuthorBooks([{ gruppe: 'Romanar', tittel: 'Havet', om: 'Roman', aar: '1999' }]);
+  lib.addChapter(id, { title: 'Forord', md: 'Eit lite forord.', kind: 'forord' });
+  lib.addChapter(id, { title: 'Morgonen', md: 'Han kom.[^1] Så gjekk han.\n\n![Fjorden](bilete/fjord.png)\n\n' + Array(30).fill(AVSNITT).join('\n\n') + '\n\n[^1]: Ei fotnote.\n' });
+  lib.addChapter(id, { title: 'Kvelden', md: 'Det var *mørkt*.\n\n' + Array(20).fill(AVSNITT).join('\n\n') });
+  fs.copyFileSync(path.join(__dirname, 'fixtures', 'fjord.png'), path.join(lib.dirOf(id), 'bilete', 'fjord.png'));
+  const out = await new Builder(ts).export(lib.load(id), { epub: true });
+  const epub = out.files[0];
+
+  const saved = [];
+  const r = await importFile(epub, (name, buf) => {
+    saved.push(name);
+    return 'bilete/' + name;
+  });
+  assert.equal(r.title, 'Rundtur');
+  assert.equal(r.front.forfattar, 'Kari Nordmann');
+  assert.equal(r.front.isbn, '9788200000001');
+  assert.equal(r.front.bibliografi.length, 1);
+  assert.deepEqual(r.chapters.map((c) => [c.title, c.kind || 'kapittel']), [['Forord', 'forord'], ['Morgonen', 'kapittel'], ['Kvelden', 'kapittel']]);
+  const m = r.chapters[1].md;
+  assert.match(m, /Han kom\.\[\^1\] Så gjekk han\./);
+  assert.match(m, /\[\^1\]: Ei fotnote\./);
+  assert.match(m, /!\[Fjorden\]\(bilete\/fjord\.png\)/);
+  assert.doesNotMatch(m, /side-|pagebreak|kapittel 1/i);
+  assert.match(r.chapters[2].md, /\*mørkt\*/);
+  assert.deepEqual(saved, ['fjord.png']);
+});

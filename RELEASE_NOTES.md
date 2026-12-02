@@ -1,6 +1,6 @@
 Nytt i denne versjonen:
 
-- Når du hentar inn ei fil, får du først sjå kva Bokverkstaden fann: tittelsidene, kor mange kapittel, og korleis kvart kapittel var merkt i fila. Du kan velje bort kapittel før du hentar inn.
-- Alle kapitla blir funne, også når nokre er merkte som «Overskrift 2» i Word, eller berre står som ei vanleg linje («Kapittel 75 – …»).
-- Du får beskjed om eit kapittel står to gonger eller manglar i fila.
-- E-postadresser og nettadresser frå Word blir no viste rett på sida bak tittelsida.
+- Rett teksten rett i sidevisinga: under «Utforming» kan du klikke på ein stad i teksten på ei side. Då opnar avsnittet seg ved sida av, og sidene blir sette opp på nytt når du har skrive.
+- Ny fane «E-bok» under «Utforming»: sjå kapitla slik dei blir på eit lesebrett, og skriv rett i teksten der.
+- Alt du rettar, blir lagra i boka med ein gong og er det same som under «Skriv».
+- Du kan hente inn e-bøker (EPUB) og arbeide vidare med dei: kapittel, bilete, fotnotar, tittel, forfattar, ISBN og forord blir med.

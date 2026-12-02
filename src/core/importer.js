@@ -282,7 +282,8 @@ async function importFile(file, saveImage) {
     const md = htmlToMarkdown(html);
     return finish(base, splitChapters(md, base));
   }
-  throw new Error('Bokverkstaden kan hente inn Word-filer (.docx) og Markdown-filer (.md).');
+  if (ext === '.epub') return withKinds(await importEpub(file, saveImage));
+  throw new Error('Bokverkstaden kan hente inn Word-filer (.docx), Markdown-filer (.md) og e-bøker (.epub).');
 }
 
 // Sjekk nummera slik dei står i fila: dobbeltnummer, hol og like kapittel.
@@ -320,6 +321,15 @@ function numberingWarnings(chunks) {
 function finish(base, chunks) {
   const r = finishInner(base, chunks);
   r.warnings = numberingWarnings(chunks.filter((c) => c.marked));
+  return withKinds(r);
+}
+
+// Forord og etterord etter tittelen.
+function withKinds(r) {
+  for (const c of r.chapters) {
+    if (/^(forord|føreord|preface|foreword|prolog|prologue|innleiing|innledning)\b/i.test(c.title || '')) c.kind = 'forord';
+    else if (/^(etterord|afterword|epilog|epilogue)\b/i.test(c.title || '')) c.kind = 'etterord';
+  }
   return r;
 }
 
@@ -337,4 +347,193 @@ function finishInner(base, chunks) {
   return { title: base, front: null, chapters: chunks.map(({ title, md, marked, via }) => ({ title: marked ? cleanTitle(title).title || title : title, raw: title, md, via })) };
 }
 
-module.exports = { importFile, htmlToMarkdown, splitChapters, analyzeFrontMatter, isChapterLine };
+
+// ---------- EPUB ----------
+
+const path_ = require('path');
+const JSZip = require('jszip');
+
+function attr(tag, name) {
+  const m = new RegExp('\\b' + name + '\\s*=\\s*"([^"]*)"', 'i').exec(tag) || new RegExp('\\b' + name + "\\s*=\\s*'([^']*)'", 'i').exec(tag);
+  return m ? m[1] : null;
+}
+
+function decodeEntities(s) {
+  return String(s)
+    .replace(/&#(\d+);/g, (m, d) => String.fromCodePoint(+d))
+    .replace(/&#x([0-9a-f]+);/gi, (m, d) => String.fromCodePoint(parseInt(d, 16)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&');
+}
+
+function textOf(html) {
+  return decodeEntities(String(html).replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '')).replace(/[ \t ]+/g, ' ').trim();
+}
+
+function dc(opf, name) {
+  const m = new RegExp('<dc:' + name + '\\b[^>]*>([\\s\\S]*?)</dc:' + name + '>', 'gi');
+  const out = [];
+  let x;
+  while ((x = m.exec(opf))) out.push(textOf(x[1]));
+  return out;
+}
+
+const NOTE_RE = /<(aside|div|li|p|section)\b([^>]*(?:epub:type\s*=\s*"[^"]*\b(?:footnote|endnote|rearnote)\b[^"]*"|role\s*=\s*"doc-(?:foot|end)note")[^>]*)>([\s\S]*?)<\/\1>/gi;
+function isNoteAttrs(a) {
+  return /epub:type\s*=\s*"[^"]*\b(footnote|endnote|rearnote|note)\b/i.test(a) || /role\s*=\s*"doc-(foot|end)note"/i.test(a);
+}
+
+async function importEpub(file, saveImage) {
+  const zip = await JSZip.loadAsync(fs.readFileSync(file));
+  const read = async (p) => {
+    const f = zip.file(p);
+    return f ? f.async('string') : null;
+  };
+  const container = await read('META-INF/container.xml');
+  if (!container) throw new Error('Fila ser ikkje ut som ei e-bok (EPUB).');
+  const opfPath = attr(/<rootfile\b[^>]*>/i.exec(container)[0], 'full-path');
+  const opf = await read(opfPath);
+  const base = path_.posix.dirname(opfPath);
+  const resolve = (from, href) => path_.posix.normalize(path_.posix.join(path_.posix.dirname(from), decodeURIComponent(href.split('#')[0])));
+
+  const items = {};
+  for (const m of opf.matchAll(/<item\b[^>]*>/gi)) {
+    const t = m[0];
+    items[attr(t, 'id')] = { href: path_.posix.normalize(path_.posix.join(base, decodeURIComponent(attr(t, 'href') || ''))), type: attr(t, 'media-type') || '', props: attr(t, 'properties') || '' };
+  }
+  const spine = [...opf.matchAll(/<itemref\b[^>]*>/gi)].map((m) => ({ id: attr(m[0], 'idref'), linear: attr(m[0], 'linear') })).map((r) => ({ ...items[r.id], linear: r.linear })).filter((x) => x && x.href);
+
+  const meta = {
+    tittel: dc(opf, 'title')[0] || path_.basename(file, '.epub'),
+    forfattar: dc(opf, 'creator')[0] || '',
+    forlag: dc(opf, 'publisher')[0] || '',
+    isbn: ''
+  };
+  for (const id of dc(opf, 'identifier')) {
+    const m = /(97[89][\d-]{10,14}|\b\d[\d-]{8,11}[\dX]\b)/.exec(id);
+    if (m && /isbn|^97[89]/i.test(id + m[1])) meta.isbn = m[1].replace(/-/g, '');
+  }
+
+  const docs = [];
+  for (const it of spine) {
+    if (!/x?html/.test(it.type)) continue;
+    const html = await read(it.href);
+    if (html) docs.push({ ...it, html });
+  }
+
+  // Fotnotar frå alle filene (Calibre o.l. legg dei ofte i ei eiga fil).
+  const notes = new Map();
+  for (const d of docs) {
+    d.html = d.html.replace(NOTE_RE, (all, tag, attrs, inner) => {
+      const id = attr(attrs, 'id');
+      if (!id || !isNoteAttrs(attrs)) return all;
+      const txt = textOf(inner.replace(/<a\b[^>]*>\s*\d+\s*<\/a>/i, '').replace(/^\s*\d+[.)]?\s*/, '')).replace(/^\d+\s+/, '');
+      notes.set(d.href + '#' + id, txt);
+      return '';
+    });
+  }
+
+  const chapters = [];
+  const front = { ...meta, undertittel: '', kolofon: [], bibliografi: [], forord: null };
+  const imgCache = new Map();
+
+  for (const d of docs) {
+    const bodyM = /<body\b[^>]*>([\s\S]*)<\/body>/i.exec(d.html);
+    let body = bodyM ? bodyM[1] : d.html;
+    const types = (body.match(/epub:type\s*=\s*"([^"]*)"/gi) || []).join(' ').toLowerCase();
+    const name = d.href.toLowerCase();
+    if (/\bnav\b/.test(d.props) || /epub:type\s*=\s*"[^"]*\b(toc|landmarks|page-list)\b/i.test(body) || /\b(cover|omslag)\b/.test(types + ' ' + path_.basename(name))) continue;
+    if (/\bcopyright-page\b|\bcolophon\b/.test(types) || /copyright|kolofon/.test(name)) {
+      const sec = /<(section|div)\b[^>]*epub:type\s*=\s*"[^"]*\b(?:copyright-page|colophon)\b[^>]*>([\s\S]*?)<\/\1>/i.exec(body);
+      const t = textOf((sec ? sec[2] : body).replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|h\d|li)>/gi, '\n'));
+      front.kolofon.push(...t.split('\n').map((l) => l.trim()).filter((l) => l && !/^isbn/i.test(l)));
+      const ib = /ISBN[:\s]*([\dXx-]{10,17})/i.exec(t);
+      if (ib && !front.isbn) front.isbn = ib[1].replace(/-/g, '');
+    }
+    if (/\btitlepage\b/.test(types) || /\b(tittel|title|titlepage)\b/.test(path_.basename(name, path_.extname(name)))) {
+      const sub = /class="undertittel"[^>]*>([\s\S]*?)<\//i.exec(body);
+      if (sub) front.undertittel = textOf(sub[1]);
+      continue;
+    }
+    if (/other-credits|andre-boker/.test(types + name)) {
+      let gruppe = '';
+      for (const m of body.matchAll(/<p\b([^>]*)>([\s\S]*?)<\/p>/gi)) {
+        const t = textOf(m[2]);
+        if (/gruppe/.test(m[1])) gruppe = t;
+        else if (t) front.bibliografi.push({ ...parseBookLine(t), gruppe });
+      }
+      continue;
+    }
+    if (/\bcopyright-page\b|\bcolophon\b/.test(types)) continue;
+
+    // Sidetal-merke, kapittelnummer frå Bokverkstaden, fotnotelister
+    body = body
+      .replace(/<span\b[^>]*(?:epub:type\s*=\s*"[^"]*pagebreak|role\s*=\s*"doc-pagebreak")[^>]*?(?:\/>|>\s*<\/span>|>[^<]*<\/span>)/gi, '')
+      .replace(/<p\b[^>]*class="kapittel-nr"[^>]*>[\s\S]*?<\/p>/gi, '')
+      .replace(/<section\b[^>]*class="fotnotar"[^>]*>\s*<\/section>/gi, '');
+    // Fotnotemerke → fotnote
+    body = body.replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (all, attrs) => {
+      const href = attr(attrs, 'href');
+      if (!href || !href.includes('#')) return all.replace(/<a\b[^>]*>|<\/a>/gi, '');
+      const target = (href.startsWith('#') ? d.href : resolve(d.href, href)) + '#' + href.split('#')[1];
+      const n = notes.get(target);
+      if (n == null && !/noteref/i.test(attrs)) return all.replace(/<a\b[^>]*>|<\/a>/gi, '');
+      return n == null ? '' : `<span data-footnote="${n.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">*</span>`;
+    });
+    body = body.replace(/<sup>\s*(<span data-footnote="[^"]*">\*<\/span>)\s*<\/sup>/gi, '$1');
+    // Figur med bilettekst → bilete med teksten som alt-tekst
+    body = body.replace(/<figure\b[^>]*>([\s\S]*?)<\/figure>/gi, (all, inner) => {
+      const img = /<img\b[^>]*>/i.exec(inner);
+      if (!img) return all;
+      const cap = /<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i.exec(inner);
+      const alt = cap ? textOf(cap[1]) : attr(img[0], 'alt') || '';
+      return '<p>' + img[0].replace(/\salt\s*=\s*"[^"]*"/i, '').replace(/<img/i, `<img alt="${alt.replace(/"/g, '&quot;')}"`) + '</p>';
+    });
+    // Bilete
+    const imgs = [];
+    body = body.replace(/<img\b[^>]*>/gi, (tag) => {
+      const src = attr(tag, 'src') || attr(tag, 'xlink:href');
+      if (!src) return '';
+      const zp = resolve(d.href, src);
+      imgs.push({ tag, zp });
+      return tag;
+    });
+    for (const { tag, zp } of imgs) {
+      let rel = imgCache.get(zp);
+      if (!rel) {
+        const f = zip.file(zp);
+        if (!f || !saveImage) continue;
+        rel = saveImage(path_.basename(zp), await f.async('nodebuffer'));
+        imgCache.set(zp, rel);
+      }
+      body = body.split(tag).join(tag.replace(/src\s*=\s*"[^"]*"/i, `src="${rel}"`));
+    }
+    body = body.replace(/<svg\b[\s\S]*?<\/svg>/gi, (svg) => {
+      const href = attr(svg, 'xlink:href') || attr(svg, 'href');
+      return href ? `<img src="${imgCache.get(resolve(d.href, href)) || ''}">` : '';
+    });
+
+    const md = htmlToMarkdown(body);
+    if (!md.trim()) continue;
+    const docTitle = textOf((/<title>([\s\S]*?)<\/title>/i.exec(d.html) || [])[1] || '');
+    const parts = splitChapters(md, docTitle || `Kapittel ${chapters.length + 1}`);
+    for (const c of parts) {
+      if (c.front && chapters.length && c.md.trim().split(/\s+/).length < 40) {
+        // Ein liten bit utan overskrift høyrer til førre kapittel
+        chapters[chapters.length - 1].md += '\n' + c.md;
+        continue;
+      }
+      const kind = /\b(preface|foreword|prologue|introduction)\b/.test(types) ? 'forord' : /\b(afterword|epilogue|conclusion)\b/.test(types) ? 'etterord' : undefined;
+      chapters.push({ title: c.title, raw: c.title, md: c.md, via: 'kapittel i e-boka', ...(kind && parts.length === 1 ? { kind } : {}) });
+    }
+  }
+  for (const c of chapters) c.title = cleanTitle(c.title).title || c.title;
+  if (!front.kolofon.length) delete front.kolofon;
+  return { title: meta.tittel, front: { ...front, kolofon: front.kolofon || [] }, chapters, warnings: [] };
+}
+
+module.exports = { importEpub, importFile, htmlToMarkdown, splitChapters, analyzeFrontMatter, isChapterLine };

@@ -223,10 +223,10 @@ function registerIpc() {
   const pendingImports = new Map();
   handle('import:preview', async (id) => {
     const r = await dialog.showOpenDialog(win, {
-      title: 'Hent inn ei Word- eller Markdown-fil',
+      title: 'Hent inn ei Word-fil, Markdown-fil eller e-bok',
       buttonLabel: 'Hent inn',
       properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'Word og Markdown', extensions: ['docx', 'md', 'markdown', 'txt'] }]
+      filters: [{ name: 'Word, Markdown og e-bøker', extensions: ['docx', 'md', 'markdown', 'txt', 'epub'] }]
     });
     if (r.canceled || !r.filePaths.length) return null;
     const parts = [];
@@ -278,7 +278,7 @@ function registerIpc() {
       if (!bookId) {
         bookId = lib.create({ tittel: res.title, forfattar: (front && front.forfattar) || lib.getAuthor().namn || '' });
         touched.add(bookId);
-        if (front) lib.saveMeta(bookId, { undertittel: front.undertittel || '', isbn: front.isbn || '', kolofon: (front.kolofon || []).join('\n') });
+        if (front) lib.saveMeta(bookId, { undertittel: front.undertittel || '', isbn: front.isbn || '', forlag: front.forlag || '', kolofon: (front.kolofon || []).join('\n') });
       } else await lib.snapshot(bookId, 'før innhenting', true);
       if (front && front.bibliografi && front.bibliografi.length) {
         const a = lib.mergeAuthorBooks(front.bibliografi);
@@ -294,7 +294,7 @@ function registerIpc() {
       }
       for (const c of res.chapters) {
         if (!skip.has(k++)) {
-          lib.addChapter(bookId, { title: c.title || 'Kapittel', md: c.md });
+          lib.addChapter(bookId, { title: c.title || 'Kapittel', md: c.md, kind: c.kind || null });
           added++;
         }
       }
@@ -307,7 +307,7 @@ function registerIpc() {
       const book = lib.load(id);
       const r = await builder.preview(book, { from, to });
       if (r.pages && r.pages !== book.meta.sisteSidetal) lib.saveMeta(id, { sisteSidetal: r.pages });
-      return { pages: r.pages, geometry: r.geometry, images: r.files.map((f) => ({ page: f.page, src: fs.existsSync(f.file) ? dataUrl(f.file) : null })) };
+      return { pages: r.pages, geometry: r.geometry, marks: r.marks, images: r.files.map((f) => ({ page: f.page, src: fs.existsSync(f.file) ? dataUrl(f.file) : null })) };
     })
   );
   handle('build:cover', (id) =>

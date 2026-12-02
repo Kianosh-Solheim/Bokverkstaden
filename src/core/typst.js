@@ -136,7 +136,7 @@ function buildInterior(book, opts = {}) {
   L.push('#show footnote.entry: set text(size: 0.82em)');
   L.push('#show footnote.entry: set par(first-line-indent: 0pt, justify: true)');
   L.push('#show heading: set text(hyphenate: false)');
-  L.push('#let mk(i) = context [#metadata((i: i, s: counter(page).display(), p: here().page()))<blokk>]');
+  L.push('#let mk(i) = context [#metadata((i: i, s: counter(page).display(), p: here().page(), y: here().position().y.pt()))<blokk>]');
   L.push(`#let dropcap(letter, words, n: 2) = context {
   let w = ${n(textW)}in
   let lines(k) = range(k).map(_ => [X]).join(linebreak())

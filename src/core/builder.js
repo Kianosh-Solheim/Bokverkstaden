@@ -28,16 +28,18 @@ class Builder {
     let hint = Number(book.meta.sisteSidetal) || 200;
     let built;
     let info;
+    let markers = [];
     const typ = path.join(dir, `innmat-${variant}.typ`);
     for (let round = 0; round < 3; round++) {
       built = buildInterior(book, { variant, pagesHint: hint });
       fs.writeFileSync(typ, built.source);
-      const res = await this.ts.query(book.dir, typ, '<slutt>');
-      info = res[0] || { sider: 0, siste: 0 };
+      const res = await this.ts.query(book.dir, typ, 'selector(<blokk>).or(<slutt>)');
+      info = res.find((x) => x && x.sider != null) || { sider: 0, siste: 0 };
+      markers = res.filter((x) => x && x.i != null);
       if (variant !== 'trykk' || kdp.gutterMin(info.sider) === kdp.gutterMin(hint)) break;
       hint = info.sider;
     }
-    return { built, typ, pages: info.sider, lastNumber: info.siste };
+    return { built, typ, pages: info.sider, lastNumber: info.siste, markers };
   }
 
   async preview(book, { from, to, ppi = 110 }) {
@@ -56,7 +58,16 @@ class Builder {
         files.push({ page: p, file: fs.existsSync(f) ? f : alt });
       }
     }
-    return { pages: r.pages, files, geometry: r.built.geometry };
+    // Merke for avsnitta på desse sidene (og det siste før, for avsnitt som held fram).
+    const near = [];
+    let before = null;
+    for (const m of r.markers) {
+      if (m.p < a) before = m;
+      else if (m.p <= b) near.push(m);
+    }
+    if (before) near.unshift(before);
+    const marks = near.map((m) => ({ i: m.i, p: m.p, y: m.y, ...(r.built.blockMap[m.i] || {}) }));
+    return { pages: r.pages, files, geometry: r.built.geometry, marks };
   }
 
   async coverPreview(book, pages, ppi = 60) {
@@ -73,7 +84,7 @@ class Builder {
   async preflight(book) {
     const items = [];
     const r = await this.interior(book, 'trykk');
-    const markers = await this.ts.query(book.dir, r.typ, '<blokk>');
+    const markers = r.markers;
     const byI = new Map(markers.map((m) => [m.i, m]));
     const chapters = book.chapters.length;
     const untitled = book.chapters.filter((c) => !String(c.title || '').trim()).length;
@@ -143,7 +154,7 @@ class Builder {
     }
     if (kinds.epub) {
       onStep('Lagar e-boka');
-      const markers = await this.ts.query(book.dir, print.typ, '<blokk>');
+      const markers = print.markers;
       const t = (require('./kdp').TRIMS[(book.meta.utforming || {}).storleik] || require('./kdp').TRIMS['6x9']);
       const ftyp = path.join(dir, 'framside.typ');
       fs.writeFileSync(ftyp, coverFrontPage(book, { w: t.w, h: t.h, standalone: true }));
